@@ -76,6 +76,20 @@ public partial class App : System.Windows.Application
 
     private async Task StartAsync(StartupEventArgs e)
     {
+        // Aberto com a conta de outra pessoa ("Executar como administrador" com a senha de um admin): as pastas,
+        // o WebView2 e o nome na tela do serviço seriam dessa outra conta. Avisa e não abre.
+        if (SessionOwner.OtherOwner() is { } owner)
+        {
+            StartupLog.Write($"Aberto como {Environment.UserName} na sessão de {owner}: saindo.");
+            MessageBox.Show(
+                $"O OpenWigiDash foi aberto com a conta \"{Environment.UserName}\", mas esta sessão do Windows é de \"{owner}\".\n\n" +
+                "Ele não precisa de administrador. Abra de novo normalmente (sem \"Executar como administrador\"), " +
+                "para ele usar as configurações e a tela desta conta.",
+                "OpenWigiDash", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
+
         // Uma instância por sessão do Windows: os outros usuários têm a sua (o nome é "Local\").
         _single = new Mutex(true, @"Local\OpenWigiDashManager", out var first);
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\OpenWigiDashManager.Show");
