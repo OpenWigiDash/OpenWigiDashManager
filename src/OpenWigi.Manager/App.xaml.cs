@@ -152,6 +152,17 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        // Depois de uma troca de tela (desbloqueio, troca de usuário, monitor ou driver) o controle do
+        // WebView2 tenta recriar o Direct3D. Se a tela ainda não voltou, a recriação falha e o controle
+        // fica morto: a janela mostra só o fundo do tema, sem a página. Ele não tenta de novo, então a
+        // janela é trocada por uma nova, com um WebView2 novo, quando o vídeo já assentou.
+        if (error.StackTrace?.Contains("GraphicsItemD3DImage") == true)
+        {
+            StartupLog.Write($"WebView2 não recuperou o vídeo depois de uma troca de tela ({error.Message}).");
+            ScheduleWindowRebuild();
+            return;
+        }
+
         var report = ErrorReport.Write(error, "Erro inesperado (o manager seguiu rodando).");
         // Um aviso por minuto no máximo: erro que se repete não vira uma enxurrada de balões.
         if (DateTime.UtcNow - _lastErrorNotice < TimeSpan.FromMinutes(1))
@@ -261,6 +272,24 @@ public partial class App : System.Windows.Application
         window.Activate();
         if (route is not null)
             window.Navigate(route);
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _rebuild;
+
+    // Uma troca só, mesmo que o erro venha várias vezes seguidas, e com uma folga para o vídeo assentar.
+    private void ScheduleWindowRebuild()
+    {
+        if (_window is not { } broken || _rebuild is not null)
+            return;
+        _rebuild = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _rebuild.Tick += (_, _) =>
+        {
+            _rebuild.Stop();
+            _rebuild = null;
+            StartupLog.Write("Reabrindo a janela para o WebView2 voltar a pintar.");
+            ReopenMainWindow(broken);
+        };
+        _rebuild.Start();
     }
 
     // Troca a janela por uma nova (WebView2 novo). Só volta a abrir se ela estava aberta: escondida no
