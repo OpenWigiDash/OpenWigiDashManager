@@ -39,6 +39,31 @@
     </MudPaper>
 
     <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Janela no monitor</MudText>
+        <MudSwitch T="bool" Value="Monitor.Enabled" ValueChanged="SetMonitorEnabled" Color="Color.Primary">
+            Mostrar a tela do aparelho numa janela no monitor
+        </MudSwitch>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
+            Uma janela sem borda, presa a um ponto de um monitor, com a mesma tela do aparelho. O clique ou o toque nela
+            vira toque no painel, sem tirar o foco da janela em que você está. Se o monitor for desligado, ela some e volta com ele.
+        </MudText>
+        <MudSelect T="MonitorLayer" Label="Camada" Value="Monitor.Layer" ValueChanged="SetMonitorLayer"
+                   Variant="Variant.Outlined" Dense="true" Disabled="@(!Monitor.Enabled)" Class="mb-2">
+            <MudSelectItem Value="MonitorLayer.Topmost">Sempre por cima das outras janelas</MudSelectItem>
+            <MudSelectItem Value="MonitorLayer.Normal">Como uma janela comum</MudSelectItem>
+            <MudSelectItem Value="MonitorLayer.Bottom">Atrás de todas as janelas</MudSelectItem>
+        </MudSelect>
+        <MudSwitch T="bool" Value="Settings.MonitorWindowEditing" ValueChanged="v => Settings.MonitorWindowEditing = v" Color="Color.Primary"
+                   Disabled="@(!Monitor.Enabled)">
+            Mover e redimensionar a janela
+        </MudSwitch>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+            @(Monitor.Placement is { } placement ? $"Fica no monitor {placement.MonitorName}." : "Ainda não foi posta em nenhum monitor.")
+            No modo de mover, o clique na janela arrasta em vez de tocar; termine em "Concluir", na própria janela.
+        </MudText>
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Este usuário</MudText>
         <MudSwitch T="bool" Value="Settings.StartWithWindows" ValueChanged="v => Settings.StartWithWindows = v" Color="Color.Primary">
             Abrir o OpenWigiDash ao entrar no Windows (no tray)
@@ -155,6 +180,12 @@
     // Antes do serviço informar o brilho real, o cursor fica no padrão de fábrica do WigiDash.
     private int Brightness => Agent.Brightness ?? 50;
 
+    private MonitorWindowOptions Monitor => Settings.MonitorWindow;
+
+    private void SetMonitorEnabled(bool enabled) => Settings.MonitorWindow = Monitor with { Enabled = enabled };
+
+    private void SetMonitorLayer(MonitorLayer layer) => Settings.MonitorWindow = Monitor with { Layer = layer };
+
     private bool _checking;
     private string? _checkError;
 
@@ -251,6 +282,7 @@
     protected override void OnInitialized()
     {
         Agent.Changed += OnAgentChanged;
+        Settings.Changed += OnAgentChanged;
         Updates.Changed += OnAgentChanged;
         LoadBackups();
     }
@@ -258,6 +290,7 @@
     public void Dispose()
     {
         Agent.Changed -= OnAgentChanged;
+        Settings.Changed -= OnAgentChanged;
         Updates.Changed -= OnAgentChanged;
     }
 

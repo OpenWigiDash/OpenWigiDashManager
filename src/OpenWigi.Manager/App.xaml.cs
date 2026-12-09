@@ -121,6 +121,9 @@ public partial class App : System.Windows.Application
         _services.GetRequiredService<PluginStore>().RestartRequested +=
             () => Dispatcher.BeginInvoke(new Action(RestartApp));
         _tray = new TrayIcon(agent, a => Dispatcher.BeginInvoke(a), ShowMainWindow, ShowPreviewWindow, ExitApp);
+        settings.MonitorWindowChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMonitorWindow));
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        UpdateMonitorWindow();
         _services.GetRequiredService<AppUpdates>().ExitRequested += () => Dispatcher.BeginInvoke(new Action(ExitApp));
         _services.GetRequiredService<AppUpdates>().Found += release => Dispatcher.BeginInvoke(new Action(() =>
             _tray?.ShowNotice($"OpenWigiDash {release.Version} disponível", "Clique para ver as novidades em Ajustes.",
@@ -339,6 +342,38 @@ public partial class App : System.Windows.Application
         _preview.Activate();
     }
 
+    private MonitorWindow? _monitor;
+
+    /// <summary>Abre, fecha ou reposiciona a janela no monitor conforme Ajustes. Na thread da UI.</summary>
+    private void UpdateMonitorWindow()
+    {
+        var settings = _services!.GetRequiredService<ManagerSettings>();
+        var options = settings.MonitorWindow;
+        if (!options.Enabled)
+        {
+            settings.MonitorWindowEditing = false;
+            _monitor?.Close();
+            _monitor = null;
+            return;
+        }
+        if (_monitor is null)
+        {
+            _monitor = new MonitorWindow(_services!.GetRequiredService<AgentClient>(), settings);
+            _monitor.Closed += (_, _) => _monitor = null;
+            // Nunca foi posta: abre no modo de edição, para a pessoa levar a janela até o monitor que quer.
+            if (options.Placement is null && !settings.MonitorWindowEditing)
+            {
+                settings.MonitorWindowEditing = true; // avisa de novo, e o próximo UpdateMonitorWindow aplica
+                return;
+            }
+        }
+        _monitor.Apply(options, settings.MonitorWindowEditing);
+    }
+
+    // Monitor ligado, desligado ou com outra resolução: a janela volta para o monitor dela, ou some sem ele.
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(new Action(() => _monitor?.Reposition()));
+
     private void WaitForShowSignal()
     {
         while (_showSignal!.WaitOne())
@@ -360,7 +395,9 @@ public partial class App : System.Windows.Application
     private async void ExitApp()
     {
         _tray?.Dispose();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _preview?.Close();
+        _monitor?.Close();
         _window?.CloseForExit();
         if (_services is not null)
         {
