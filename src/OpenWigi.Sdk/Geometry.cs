@@ -34,51 +34,104 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 }
 
 /// <summary>
-/// A grade da tela: 10 colunas por 8 linhas de meias células dentro dos 1016x592 do WigiDash, com 4 px
-/// entre elas e a mesma folga entre a grade e a borda da tela (5 px nas laterais, 4 px no topo e no
-/// rodapé). As colunas têm 97 px. As linhas alternam 69 px (pares) e 70 px (ímpares), então um widget
-/// com número par de linhas tem sempre a mesma altura em qualquer posição (2x2 meias células dão 198x143).
+/// A grade de uma tela: colunas e linhas de células dentro de <see cref="Screen"/>, com <see cref="Gap"/> px
+/// entre elas e uma folga até a borda. Cada dispositivo tem a sua: a WigiDash usa <see cref="WigiDash"/>
+/// (10x8 em 1016x592), uma janela no monitor ou um celular usam a que couber no tamanho deles (<see cref="Fit"/>).
 /// </summary>
 /// <remarks>
-/// Os valores são <c>static readonly</c> de propósito: <c>const</c> seria copiado para dentro do plugin
-/// na compilação e ficaria velho se a grade mudar. Plugin não deve contar com esses números: o tamanho
+/// A largura útil (a tela menos as folgas e os espaços) é dividida entre as colunas em pixels inteiros, com a
+/// sobra espalhada por igual; o mesmo vale para as linhas. Na WigiDash isso dá colunas de 97 px e linhas de
+/// 69 e 70 px alternadas, os mesmos números de sempre. Plugin não deve contar com esses números: o tamanho
 /// para desenhar é sempre o <see cref="IWidgetContext.PixelSize"/>.
 /// </remarks>
-public static class WidgetGrid
+public sealed class GridGeometry
 {
-    public static readonly int Columns = 10;
-    public static readonly int Rows = 8;
+    /// <summary>Maior número de colunas ou linhas de uma grade (e de um <see cref="WidgetSize"/>).</summary>
+    public const int MaxCells = 32;
+
+    /// <summary>Largura de célula que <see cref="Fit"/> procura: a da WigiDash.</summary>
+    public const int DefaultCellWidth = 97;
+
+    /// <summary>Altura de célula que <see cref="Fit"/> procura: a menor da WigiDash.</summary>
+    public const int DefaultCellHeight = 69;
+
+    /// <summary>A grade da WigiDash: 10x8 meias células em 1016x592, 4 px entre elas, folga de 5 px nas laterais e 4 px em cima e embaixo.</summary>
+    public static GridGeometry WigiDash { get; } = new(new PixelSize(1016, 592), 10, 8, gap: 4, marginX: 5, marginY: 4);
+
+    private readonly int _usableWidth;
+    private readonly int _usableHeight;
+
+    public GridGeometry(PixelSize screen, int columns, int rows, int gap = 4, int marginX = 5, int marginY = 4)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(columns, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(columns, MaxCells);
+        ArgumentOutOfRangeException.ThrowIfLessThan(rows, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(rows, MaxCells);
+        ArgumentOutOfRangeException.ThrowIfNegative(gap);
+        ArgumentOutOfRangeException.ThrowIfNegative(marginX);
+        ArgumentOutOfRangeException.ThrowIfNegative(marginY);
+        _usableWidth = screen.Width - 2 * marginX - (columns - 1) * gap;
+        _usableHeight = screen.Height - 2 * marginY - (rows - 1) * gap;
+        if (_usableWidth < columns || _usableHeight < rows)
+            throw new ArgumentOutOfRangeException(nameof(screen), screen, $"Uma grade {columns}x{rows} não cabe em {screen}.");
+        Screen = screen;
+        Columns = columns;
+        Rows = rows;
+        Gap = gap;
+        MarginX = marginX;
+        MarginY = marginY;
+    }
+
+    /// <summary>
+    /// A grade com o maior número de células de pelo menos <paramref name="cellWidth"/> x <paramref name="cellHeight"/>
+    /// que cabe em <paramref name="screen"/> (no mínimo 1x1, no máximo <see cref="MaxCells"/>). As células crescem
+    /// um pouco para a grade ocupar a tela inteira.
+    /// </summary>
+    public static GridGeometry Fit(PixelSize screen, int cellWidth = DefaultCellWidth, int cellHeight = DefaultCellHeight,
+        int gap = 4, int margin = 4)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(cellWidth, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(cellHeight, 1);
+        var columns = Math.Clamp((screen.Width - 2 * margin + gap) / (cellWidth + gap), 1, MaxCells);
+        var rows = Math.Clamp((screen.Height - 2 * margin + gap) / (cellHeight + gap), 1, MaxCells);
+        return new GridGeometry(screen, columns, rows, gap, margin, margin);
+    }
+
+    public PixelSize Screen { get; }
+    public int Columns { get; }
+    public int Rows { get; }
 
     /// <summary>Espaço fixo entre duas células vizinhas.</summary>
-    public static readonly int Gap = 4;
+    public int Gap { get; }
 
     /// <summary>Folga entre a grade e as bordas esquerda e direita da tela.</summary>
-    public static readonly int MarginX = 5;
+    public int MarginX { get; }
 
     /// <summary>Folga entre a grade e as bordas de cima e de baixo da tela.</summary>
-    public static readonly int MarginY = 4;
-
-    public static readonly int ColumnWidth = 97;
-
-    /// <summary>Altura de um par de linhas mais o espaço depois dele (69 + 4 + 70 + 4).</summary>
-    private const int RowPairPitch = 147;
-
-    public static PixelSize Screen { get; } = new(1016, 592);
+    public int MarginY { get; }
 
     /// <summary>Parte da tela coberta pelas células: a tela menos a folga das bordas.</summary>
-    public static PixelRect Area { get; } = new(5, 4, 1006, 584);
+    public PixelRect Area => new(MarginX, MarginY, Screen.Width - 2 * MarginX, Screen.Height - 2 * MarginY);
+
+    /// <summary>O tamanho que ocupa a grade inteira.</summary>
+    public WidgetSize FullScreen => new(Columns, Rows);
 
     /// <summary>X do começo da coluna, contando de 0.</summary>
-    public static int ColumnX(int column) => MarginX + column * (ColumnWidth + Gap);
+    public int ColumnX(int column) => MarginX + Share(column, _usableWidth, Columns) + column * Gap;
+
+    public int ColumnWidth(int column) => Share(column + 1, _usableWidth, Columns) - Share(column, _usableWidth, Columns);
 
     /// <summary>Y do começo da linha, contando de 0.</summary>
-    public static int RowY(int row) => MarginY + row / 2 * RowPairPitch + row % 2 * 73;
+    public int RowY(int row) => MarginY + Share(row, _usableHeight, Rows) + row * Gap;
 
-    /// <summary>Altura da linha: 69 nas pares, 70 nas ímpares.</summary>
-    public static int RowHeight(int row) => row % 2 == 0 ? 69 : 70;
+    public int RowHeight(int row) => Share(row + 1, _usableHeight, Rows) - Share(row, _usableHeight, Rows);
+
+    /// <summary>Um widget de <paramref name="size"/> com canto em (coluna, linha) cabe na grade.</summary>
+    public bool Fits(int column, int row, WidgetSize size) =>
+        column >= 0 && row >= 0 && column + size.Columns <= Columns && row + size.Rows <= Rows;
 
     /// <summary>Retângulo na tela ocupado por um widget de <paramref name="size"/> com canto em (coluna, linha).</summary>
-    public static PixelRect CellBounds(int column, int row, WidgetSize size)
+    public PixelRect CellBounds(int column, int row, WidgetSize size)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfNegative(row);
@@ -86,22 +139,76 @@ public static class WidgetGrid
         ArgumentOutOfRangeException.ThrowIfGreaterThan(row + size.Rows, Rows, nameof(row));
         var x = ColumnX(column);
         var y = RowY(row);
-        var last = row + size.Rows - 1;
+        var lastColumn = column + size.Columns - 1;
+        var lastRow = row + size.Rows - 1;
         return new PixelRect(x, y,
-            ColumnX(column + size.Columns - 1) + ColumnWidth - x,
-            RowY(last) + RowHeight(last) - y);
+            ColumnX(lastColumn) + ColumnWidth(lastColumn) - x,
+            RowY(lastRow) + RowHeight(lastRow) - y);
     }
+
+    public override string ToString() => $"{Columns}x{Rows} em {Screen}";
+
+    // Pixels das primeiras <index> partes quando <total> é dividido em <parts> partes inteiras.
+    private static int Share(int index, int total, int parts) => (int)((long)index * total / parts);
 }
 
-/// <summary>Tamanho de um widget em meias células da <see cref="WidgetGrid"/> (1x1 até 10x8).</summary>
+/// <summary>
+/// A grade da WigiDash (<see cref="GridGeometry.WigiDash"/>): 10 colunas por 8 linhas de meias células dentro
+/// dos 1016x592, com 4 px entre elas e a mesma folga entre a grade e a borda da tela (5 px nas laterais, 4 px
+/// no topo e no rodapé). As colunas têm 97 px. As linhas alternam 69 px (pares) e 70 px (ímpares), então um
+/// widget com número par de linhas tem sempre a mesma altura em qualquer posição (2x2 meias células dão 198x143).
+/// </summary>
+/// <remarks>
+/// Outros dispositivos têm outra grade. Plugin não deve contar com esses números: o tamanho para desenhar é
+/// sempre o <see cref="IWidgetContext.PixelSize"/>. Os valores são <c>static readonly</c> de propósito: <c>const</c>
+/// seria copiado para dentro do plugin na compilação.
+/// </remarks>
+public static class WidgetGrid
+{
+    public static readonly int Columns = GridGeometry.WigiDash.Columns;
+    public static readonly int Rows = GridGeometry.WigiDash.Rows;
+
+    /// <summary>Espaço fixo entre duas células vizinhas.</summary>
+    public static readonly int Gap = GridGeometry.WigiDash.Gap;
+
+    /// <summary>Folga entre a grade e as bordas esquerda e direita da tela.</summary>
+    public static readonly int MarginX = GridGeometry.WigiDash.MarginX;
+
+    /// <summary>Folga entre a grade e as bordas de cima e de baixo da tela.</summary>
+    public static readonly int MarginY = GridGeometry.WigiDash.MarginY;
+
+    public static readonly int ColumnWidth = GridGeometry.WigiDash.ColumnWidth(0);
+
+    public static PixelSize Screen => GridGeometry.WigiDash.Screen;
+
+    /// <summary>Parte da tela coberta pelas células: a tela menos a folga das bordas.</summary>
+    public static PixelRect Area => GridGeometry.WigiDash.Area;
+
+    /// <summary>X do começo da coluna, contando de 0.</summary>
+    public static int ColumnX(int column) => GridGeometry.WigiDash.ColumnX(column);
+
+    /// <summary>Y do começo da linha, contando de 0.</summary>
+    public static int RowY(int row) => GridGeometry.WigiDash.RowY(row);
+
+    /// <summary>Altura da linha: 69 nas pares, 70 nas ímpares.</summary>
+    public static int RowHeight(int row) => GridGeometry.WigiDash.RowHeight(row);
+
+    /// <summary>Retângulo na tela ocupado por um widget de <paramref name="size"/> com canto em (coluna, linha).</summary>
+    public static PixelRect CellBounds(int column, int row, WidgetSize size) => GridGeometry.WigiDash.CellBounds(column, row, size);
+}
+
+/// <summary>
+/// Tamanho de um widget em células da grade do dispositivo (1x1 até <see cref="GridGeometry.MaxCells"/>). Na WigiDash
+/// são meias células da <see cref="WidgetGrid"/>, até 10x8.
+/// </summary>
 public readonly record struct WidgetSize
 {
     public WidgetSize(int columns, int rows)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(columns, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(columns, WidgetGrid.Columns);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(columns, GridGeometry.MaxCells);
         ArgumentOutOfRangeException.ThrowIfLessThan(rows, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(rows, WidgetGrid.Rows);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(rows, GridGeometry.MaxCells);
         Columns = columns;
         Rows = rows;
     }
@@ -118,8 +225,14 @@ public readonly record struct WidgetSize
     {
         get
         {
-            var bounds = WidgetGrid.CellBounds(0, 0, this);
-            return new PixelSize(bounds.Width, bounds.Height);
+            var grid = GridGeometry.WigiDash;
+            if (grid.Fits(0, 0, this))
+            {
+                var bounds = grid.CellBounds(0, 0, this);
+                return new PixelSize(bounds.Width, bounds.Height);
+            }
+            // Maior que a WigiDash: a mesma conta, colunas de 97 px e linhas de 69 e 70 px alternadas.
+            return new PixelSize(Columns * 97 + (Columns - 1) * grid.Gap, Rows * 69 + Rows / 2 + (Rows - 1) * grid.Gap);
         }
     }
 

@@ -69,8 +69,8 @@ public class GeometryTests
     [Theory]
     [InlineData(0, 1)]
     [InlineData(1, 0)]
-    [InlineData(11, 1)]
-    [InlineData(1, 9)]
+    [InlineData(33, 1)]
+    [InlineData(1, 33)]
     public void Tamanho_fora_da_grade_e_rejeitado(int columns, int rows)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new WidgetSize(columns, rows));
@@ -123,5 +123,64 @@ public class GeometryTests
         Assert.Equal(new PixelRect(10, 5, 25, 25), a.Union(b));
         Assert.Equal(a, a.Union(default));
         Assert.Equal(a, default(PixelRect).Union(a));
+    }
+
+    [Fact]
+    public void Grade_da_WigiDash_da_os_mesmos_numeros_de_antes()
+    {
+        var grid = GridGeometry.WigiDash;
+        for (var c = 0; c < 10; c++)
+        {
+            Assert.Equal(5 + c * 101, grid.ColumnX(c));
+            Assert.Equal(97, grid.ColumnWidth(c));
+        }
+        for (var r = 0; r < 8; r++)
+        {
+            Assert.Equal(4 + r / 2 * 147 + r % 2 * 73, grid.RowY(r));
+            Assert.Equal(r % 2 == 0 ? 69 : 70, grid.RowHeight(r));
+        }
+        Assert.Equal(new PixelRect(5, 4, 1006, 584), grid.Area);
+        Assert.Equal(new WidgetSize(10, 8), grid.FullScreen);
+    }
+
+    [Fact]
+    public void Fit_cabe_a_maior_grade_e_cobre_a_tela()
+    {
+        var grid = GridGeometry.Fit(new PixelSize(1280, 400));
+        Assert.Equal(12, grid.Columns);
+        Assert.Equal(5, grid.Rows);
+        var all = grid.CellBounds(0, 0, grid.FullScreen);
+        Assert.Equal(grid.Area, all);
+        Assert.All(Enumerable.Range(0, grid.Columns), c => Assert.InRange(grid.ColumnWidth(c), 97, 110));
+        Assert.All(Enumerable.Range(0, grid.Rows), r => Assert.InRange(grid.RowHeight(r), 69, 80));
+    }
+
+    [Fact]
+    public void Fit_da_a_grade_da_WigiDash_no_tamanho_dela()
+    {
+        var grid = GridGeometry.Fit(new PixelSize(1016, 592));
+        Assert.Equal(10, grid.Columns);
+        Assert.Equal(8, grid.Rows);
+    }
+
+    [Fact]
+    public void Fit_em_tela_minuscula_da_uma_celula()
+    {
+        var grid = GridGeometry.Fit(new PixelSize(60, 40));
+        Assert.Equal(1, grid.Columns);
+        Assert.Equal(1, grid.Rows);
+    }
+
+    [Fact]
+    public void Grade_que_nao_cabe_na_tela_e_rejeitada()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GridGeometry(new PixelSize(20, 20), 10, 8));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GridGeometry(new PixelSize(4000, 4000), GridGeometry.MaxCells + 1, 1));
+    }
+
+    [Fact]
+    public void Tamanho_maior_que_a_WigiDash_tem_CellSpan()
+    {
+        Assert.Equal(new PixelSize(12 * 97 + 11 * 4, 143), new WidgetSize(12, 2).CellSpan);
     }
 }
