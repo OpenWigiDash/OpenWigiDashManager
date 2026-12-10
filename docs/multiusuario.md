@@ -117,3 +117,18 @@ widgets do usuário atual para `C:\OpenWigiDash\dev-widgets` e cria `C:\OpenWigi
 No outro usuário do Windows basta abrir esse atalho: o serviço de dev já é da máquina, e layout e configurações
 ficam no `%APPDATA%` de cada um. Depois é trocar de usuário no console (Win+L, "Trocar usuário") e ver a tela
 do aparelho passar de um para o outro.
+
+## Vários dispositivos
+
+O serviço cuida de mais de um dispositivo ao mesmo tempo (`DeviceFleet`):
+
+- **O principal**: o "Aparelho ativo" de sempre (a WigiDash no USB ou a virtual). O agente fala com ele sem
+  envelope, como antes.
+- **Cada WigiDash a mais no USB**: `usb-1`, `usb-2`... Cada `DeviceHost` fica com um aparelho (`UsbClaims`) e volta
+  para o mesmo depois de uma queda ou de um reset.
+- **WigiDash virtuais a mais**: `virtual-1` a `virtual-4`, pedidas com `SetExtraVirtualDevices` e gravadas em
+  `%ProgramData%\OpenWigiDash\Service\virtual-devices.txt`. Servem para testar vários dispositivos sem os aparelhos.
+
+Cada dispositivo tem o seu `SessionBroker`, com a mesma regra de posse, a sua tela do serviço e a sua prévia. O
+agente recebe a lista em `DeviceList` (ao conectar e quando muda) e fala com um dispositivo a mais pelo envelope
+`ForDevice(chave, mensagem)`, nos dois sentidos.

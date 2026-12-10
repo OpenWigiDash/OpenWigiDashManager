@@ -22,14 +22,16 @@ public sealed class VirtualDisplay : IDisplay, IDisposable
     private (TouchContact Contact, int X, int Y)? _injected;
     private int _brightness = 50; // o aparelho real liga em 50%
 
-    public VirtualDisplay(TimeProvider time, GestureOptions? gestures = null)
+    /// <param name="id">Id do aparelho. Padrão: <see cref="DeviceId"/>, o do virtual principal; os a mais têm o seu.</param>
+    public VirtualDisplay(TimeProvider time, GestureOptions? gestures = null, Guid? id = null)
     {
+        Status = new DeviceStatus(true, id ?? DeviceId, "virtual", DeviceKind.Virtual);
         _gestures = new GestureRecognizer(gestures, time);
         _poll = time.CreateTimer(_ => Poll(), null, PollInterval, PollInterval);
     }
 
     /// <summary>Está sempre ligado: não há cabo para cair.</summary>
-    public DeviceStatus Status { get; } = new(true, DeviceId, "virtual", DeviceKind.Virtual);
+    public DeviceStatus Status { get; }
 
     public event Action<DeviceStatus>? StatusChanged
     {

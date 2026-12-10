@@ -24,8 +24,19 @@ public sealed class DeviceHost : BackgroundService
     private string? _resetPath;
     private Task _disposing = Task.CompletedTask;
 
-    public DeviceHost(IOptions<ServiceOptions> options, ILogger<DeviceHost> logger, TimeProvider time)
+    private readonly UsbClaims _claims;
+    private readonly Func<IReadOnlyList<string>> _findPaths;
+
+    /// <param name="claims">
+    /// Divide os aparelhos entre os <see cref="DeviceHost"/> (um por WigiDash no USB): cada um fica com um caminho que
+    /// nenhum outro pegou. Sem ele, este host é o único.
+    /// </param>
+    /// <param name="findPaths">Os WigiDash na lista do Windows. Padrão: <see cref="WinUsbDeviceFinder.FindDevicePaths"/>.</param>
+    public DeviceHost(IOptions<ServiceOptions> options, ILogger<DeviceHost> logger, TimeProvider time, UsbClaims? claims = null,
+        Func<IReadOnlyList<string>>? findPaths = null)
     {
+        _claims = claims ?? new UsbClaims();
+        _findPaths = findPaths ?? WinUsbDeviceFinder.FindDevicePaths;
         _options = options;
         _logger = logger;
         _time = time;
@@ -112,11 +123,12 @@ public sealed class DeviceHost : BackgroundService
             _device = null;
         }
         last?.Dispose();
+        _claims.Release(this);
     }
 
     private void TryConnect()
     {
-        var path = WinUsbDeviceFinder.FindDevicePaths().FirstOrDefault();
+        var path = _claims.Claim(this, _findPaths());
         if (path is null)
         {
             bool recoveryEnded;

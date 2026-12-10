@@ -50,6 +50,9 @@ public sealed class AgentClient : IAsyncDisposable
     public AgentStatus Status { get; private set; } = AgentStatus.NoService;
     public string Reason { get; private set; } = "Procurando o serviço OpenWigiDash";
     public DeviceStatus Device { get; private set; } = DeviceStatus.Disconnected;
+
+    /// <summary>Os dispositivos do serviço, o principal primeiro (a página Dispositivos usa).</summary>
+    public IReadOnlyList<DeviceEntry> Devices { get; private set; } = [];
     public int SessionId { get; private set; } = -1;
 
     /// <summary>Brilho do aparelho em %: o que o serviço leu ao dar a posse, depois o último que a UI mandou.</summary>
@@ -212,6 +215,10 @@ public sealed class AgentClient : IAsyncDisposable
                         _logger.LogInformation("Monitores desligados pelo botão da tela bloqueada");
                     else
                         _logger.LogWarning("O Windows recusou desligar os monitores (erro {Error})", Marshal.GetLastPInvokeError());
+                    break;
+                case DeviceList list:
+                    Devices = list.Devices;
+                    Changed?.Invoke();
                     break;
                 case PreviewFrame frame:
                     Preview = frame.Pixels;

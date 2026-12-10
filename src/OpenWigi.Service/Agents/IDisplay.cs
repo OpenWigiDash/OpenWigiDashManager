@@ -28,6 +28,8 @@ public interface IDisplay
 
 internal sealed class DeviceHostDisplay(DeviceHost host) : IDisplay
 {
+    public DeviceHost Host => host;
+
     public DeviceStatus Status => host.Status;
 
     public event Action<DeviceStatus>? StatusChanged
