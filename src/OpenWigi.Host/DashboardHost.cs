@@ -82,6 +82,18 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     /// <summary>Grade da tela onde este painel desenha.</summary>
     public GridGeometry Grid => _options.Grid;
 
+    /// <summary>As opções com que o painel foi criado (base para os painéis de outros dispositivos).</summary>
+    public DashboardOptions Options => _options;
+
+    private SharedPlugins? _sharedOut;
+
+    /// <summary>
+    /// Os plugins deste painel, para outro painel (de outro dispositivo) usar os mesmos em
+    /// <see cref="DashboardOptions.SharedPlugins"/>. Os outros painéis devem ser descartados antes deste.
+    /// </summary>
+    public SharedPlugins Plugins => _options.SharedPlugins
+        ?? (_sharedOut ??= SharedPlugins.Of(_catalog, _loggerFactory, _time, _options.Theme));
+
     public IReadOnlyList<LoadedWidget> AvailableWidgets => _catalog.Widgets;
     public IReadOnlyList<PluginLoadError> PluginErrors => _catalog.Errors;
 
