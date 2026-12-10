@@ -1,6 +1,8 @@
 @page "/dispositivos"
 @inject AgentClient Agent
 @inject NavigationManager Nav
+@inject NetworkDevices Network
+@inject ManagerSettings Settings
 @implements IDisposable
 
 <MudStack Spacing="4" Style="max-width: 860px">
@@ -53,6 +55,62 @@
     </MudPaper>
 
     <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Celular e outro PC na rede</MudText>
+        <MudSwitch T="bool" Value="Settings.NetworkDevices" ValueChanged="SetNetwork" Color="Color.Primary">
+            Deixar celulares e outros PCs da rede serem dispositivos
+        </MudSwitch>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+            O aparelho abre uma página no navegador, sem instalar nada, e mostra um perfil só dele, com a grade do tamanho
+            da tela de lá. Só entra quem tem o código do pareamento. A conexão não é criptografada: use em rede de casa.
+            Na primeira vez o Windows pode perguntar se o OpenWigiDash pode usar a rede; permita nas redes privadas.
+        </MudText>
+        @if (Network.Error is { } error)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@error</MudAlert>
+        }
+        @if (Settings.NetworkDevices)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="mb-3">
+                <MudTextField T="string" @bind-Value="_pairName" Label="Nome do aparelho" Placeholder="Celular" Variant="Variant.Outlined"
+                              Margin="Margin.Dense" Style="max-width: 260px" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.QrCode2" OnClick="Pair">
+                    Parear aparelho
+                </MudButton>
+            </MudStack>
+            @if (_paired is { } paired && _qr is not null)
+            {
+                <MudPaper Class="pa-3 mb-3" Outlined="true">
+                    <MudStack Row="true" Spacing="4" AlignItems="AlignItems.Center">
+                        <img src="@_qr" alt="QR do pareamento" width="180" height="180" style="image-rendering: pixelated; background: #fff" />
+                        <MudStack Spacing="1">
+                            <MudText Typo="Typo.subtitle2">Aponte a câmera de @paired.Name para o QR</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Ou abra num navegador da mesma rede:</MudText>
+                            @foreach (var address in NetworkDevices.LocalAddresses())
+                            {
+                                <MudText Typo="Typo.body2" Style="font-family: monospace; word-break: break-all">@Network.LinkFor(paired, address)</MudText>
+                            }
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            }
+            @foreach (var pairing in Network.Pairings)
+            {
+                var p = pairing;
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.Smartphone" Size="Size.Small" />
+                    <MudText Typo="Typo.body2">@p.Name</MudText>
+                    <MudChip T="string" Size="Size.Small" Color="@(Network.IsConnected(p.Id) ? Color.Success : Color.Default)">
+                        @(Network.IsConnected(p.Id) ? "Conectado" : "Desconectado")
+                    </MudChip>
+                    <MudSpacer />
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => ShowQr(p)">Mostrar QR</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="() => Forget(p)">Esquecer</MudButton>
+                </MudStack>
+            }
+        }
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Para testar sem os aparelhos</MudText>
         <MudSelect T="int" Label="WigiDash virtuais a mais" Value="ExtraVirtuals" ValueChanged="SetExtraVirtuals"
                    Variant="Variant.Outlined" Dense="true" Style="max-width: 320px" Class="mb-1"
@@ -73,17 +131,62 @@
 @code {
     private int ExtraVirtuals => Agent.Devices.Count(d => d.Key.StartsWith("virtual-", StringComparison.Ordinal));
 
-    protected override void OnInitialized() => Agent.Changed += Refresh;
+    private string _pairName = string.Empty;
+    private NetworkPairing? _paired;
+    private string? _qr;
+
+    protected override void OnInitialized()
+    {
+        Agent.Changed += Refresh;
+        Network.Changed += Refresh;
+    }
+
+    private async Task SetNetwork(bool enabled)
+    {
+        Settings.NetworkDevices = enabled;
+        if (enabled)
+            await Network.StartAsync();
+        else
+            await Network.StopAsync();
+    }
+
+    private void Pair()
+    {
+        ShowQr(Network.Pair(_pairName));
+        _pairName = string.Empty;
+    }
+
+    // O QR leva o link no primeiro endereço da rede (o da placa com gateway).
+    private void ShowQr(NetworkPairing pairing)
+    {
+        _paired = pairing;
+        var address = NetworkDevices.LocalAddresses().FirstOrDefault() ?? "localhost";
+        using var generator = new QRCoder.QRCodeGenerator();
+        using var data = generator.CreateQrCode(Network.LinkFor(pairing, address), QRCoder.QRCodeGenerator.ECCLevel.M);
+        _qr = "data:image/png;base64," + Convert.ToBase64String(new QRCoder.PngByteQRCode(data).GetGraphic(8));
+    }
+
+    private async Task Forget(NetworkPairing pairing)
+    {
+        if (_paired?.Id == pairing.Id)
+        {
+            _paired = null;
+            _qr = null;
+        }
+        await Network.ForgetAsync(pairing.Id);
+    }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
 
     private static string IconOf(AgentClient.DeviceView device) =>
-        device.Local ? Icons.Material.Filled.Monitor
+        device.Local && device.Entry.Key.StartsWith("net-", StringComparison.Ordinal) ? Icons.Material.Filled.Smartphone
+        : device.Local ? Icons.Material.Filled.Monitor
         : device.Entry.Kind == DeviceKind.Virtual ? Icons.Material.Filled.DesktopWindows
         : Icons.Material.Filled.Usb;
 
     private static string StateOf(AgentClient.DeviceView device) =>
-        device.Local ? "Janela no monitor"
+        device.Local && device.Entry.Key.StartsWith("net-", StringComparison.Ordinal) ? "Na rede"
+        : device.Local ? "Janela no monitor"
         : !device.Entry.Connected ? "Desconectado"
         : device.IsOwner ? "Com você"
         : "Com outra sessão ou bloqueado";
@@ -96,5 +199,9 @@
         Nav.NavigateTo("/widgets");
     }
 
-    public void Dispose() => Agent.Changed -= Refresh;
+    public void Dispose()
+    {
+        Agent.Changed -= Refresh;
+        Network.Changed -= Refresh;
+    }
 }
