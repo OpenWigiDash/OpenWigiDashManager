@@ -356,11 +356,23 @@ public enum MonitorLayer
 /// <param name="Enabled">A janela está aberta.</param>
 /// <param name="Layer">Camada da janela.</param>
 /// <param name="Placement">Monitor e lugar dentro dele; null = nunca foi posta, abre no monitor principal.</param>
-/// <param name="OwnDevice">
-/// A janela é um dispositivo próprio, com perfil e grade do tamanho dela, em vez de espelhar a WigiDash.
-/// </param>
+/// <param name="Mode">O que a janela mostra: a WigiDash, um dispositivo próprio ou a tela que outro PC manda.</param>
+/// <param name="RemoteLink">No modo <see cref="MonitorMode.Remote"/>: o link de pareamento que o outro PC deu.</param>
 public sealed record MonitorWindowOptions(bool Enabled = false, MonitorLayer Layer = MonitorLayer.Topmost,
-    MonitorPlacement? Placement = null, bool OwnDevice = false);
+    MonitorPlacement? Placement = null, MonitorMode Mode = MonitorMode.Mirror, string? RemoteLink = null);
+
+/// <summary>O que a janela no monitor mostra.</summary>
+public enum MonitorMode
+{
+    /// <summary>A mesma tela da WigiDash principal.</summary>
+    Mirror,
+
+    /// <summary>Um dispositivo próprio deste manager, com perfil e grade do tamanho da janela.</summary>
+    OwnDevice,
+
+    /// <summary>A tela que outro PC da rede manda (este PC é o dispositivo pareado de lá).</summary>
+    Remote,
+}
 
 /// <summary>
 /// Lugar da janela no monitor, em pixels físicos e relativo ao canto do monitor, para ela voltar ao mesmo
