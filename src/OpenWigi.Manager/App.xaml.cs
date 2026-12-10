@@ -345,20 +345,77 @@ public partial class App : System.Windows.Application
     private MonitorWindow? _monitor;
 
     /// <summary>Abre, fecha ou reposiciona a janela no monitor conforme Ajustes. Na thread da UI.</summary>
-    private void UpdateMonitorWindow()
+    private LocalDevice? _local;
+    private IDisposable? _mirror;
+    private (bool Own, int Width, int Height)? _monitorShape;
+    private bool _updatingMonitor;
+    private bool _monitorPending;
+
+    // Liga, desliga ou troca a janela no monitor. Async (o painel próprio do monitor abre os widgets), então pedidos que
+    // chegam no meio (o lugar gravado a cada arrasto) são juntados e rodam de novo no fim.
+    private async void UpdateMonitorWindow()
+    {
+        if (_updatingMonitor)
+        {
+            _monitorPending = true;
+            return;
+        }
+        _updatingMonitor = true;
+        try
+        {
+            do
+            {
+                _monitorPending = false;
+                await UpdateMonitorWindowAsync();
+            }
+            while (_monitorPending);
+        }
+        catch (Exception ex)
+        {
+            _services?.GetRequiredService<ILoggerFactory>().CreateLogger<App>().LogError(ex, "Falha ao abrir a janela no monitor");
+        }
+        finally
+        {
+            _updatingMonitor = false;
+        }
+    }
+
+    private async Task UpdateMonitorWindowAsync()
     {
         var settings = _services!.GetRequiredService<ManagerSettings>();
         var options = settings.MonitorWindow;
         if (!options.Enabled)
         {
             settings.MonitorWindowEditing = false;
-            _monitor?.Close();
-            _monitor = null;
+            await CloseMonitorAsync();
             return;
         }
+
+        // Dispositivo próprio: a grade sai do tamanho da janela. Mudou o tamanho (ou o modo), o painel abre de novo.
+        var size = options.Placement is { } placed ? (placed.Width, placed.Height) : (GridGeometry.WigiDash.Screen.Width, GridGeometry.WigiDash.Screen.Height);
+        (bool, int, int) shape = options.OwnDevice ? (true, size.Item1, size.Item2) : (false, 0, 0);
+        if (_monitor is not null && _monitorShape != shape)
+            await CloseMonitorAsync();
+
         if (_monitor is null)
         {
-            _monitor = new MonitorWindow(_services!.GetRequiredService<AgentClient>(), settings);
+            var agent = _services!.GetRequiredService<AgentClient>();
+            IScreenSource source;
+            if (options.OwnDevice)
+            {
+                _local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(),
+                    new PixelSize(size.Item1, size.Item2), _services!.GetRequiredService<ILoggerFactory>());
+                agent.RegisterLocal(LocalDevice.MonitorKey, "Monitor", _local.Profile.Name, _local.Host);
+                source = _local;
+            }
+            else
+            {
+                var mirror = new AgentScreenSource(agent);
+                _mirror = mirror;
+                source = mirror;
+            }
+            _monitor = new MonitorWindow(source, settings);
+            _monitorShape = shape;
             _monitor.Closed += (_, _) => _monitor = null;
             // Nunca foi posta: abre no modo de edição, para a pessoa levar a janela até o monitor que quer.
             if (options.Placement is null && !settings.MonitorWindowEditing)
@@ -368,6 +425,21 @@ public partial class App : System.Windows.Application
             }
         }
         _monitor.Apply(options, settings.MonitorWindowEditing);
+    }
+
+    private async Task CloseMonitorAsync()
+    {
+        _monitor?.Close();
+        _monitor = null;
+        _monitorShape = null;
+        _mirror?.Dispose();
+        _mirror = null;
+        if (_local is { } local)
+        {
+            _local = null;
+            _services?.GetRequiredService<AgentClient>().UnregisterLocal(LocalDevice.MonitorKey);
+            await local.DisposeAsync();
+        }
     }
 
     // Monitor ligado, desligado ou com outra resolução: a janela volta para o monitor dela, ou some sem ele.
@@ -397,7 +469,7 @@ public partial class App : System.Windows.Application
         _tray?.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _preview?.Close();
-        _monitor?.Close();
+        await CloseMonitorAsync();
         _window?.CloseForExit();
         if (_services is not null)
         {

@@ -25,9 +25,9 @@ namespace OpenWigi.Manager;
 /// </remarks>
 public sealed class MonitorWindow : Window
 {
-    private readonly AgentClient _agent;
+    private readonly IScreenSource _source;
     private readonly ManagerSettings _settings;
-    private readonly WriteableBitmap _bitmap = new(WigiDashProtocol.Width, WigiDashProtocol.Height, 96, 96, PixelFormats.Bgr565, null);
+    private readonly WriteableBitmap _bitmap;
     private readonly Image _image;
     private readonly TextBlock _status;
     private readonly Border _editFrame;
@@ -36,10 +36,12 @@ public sealed class MonitorWindow : Window
     private bool _editing;
     private MonitorLayer _layer;
 
-    public MonitorWindow(AgentClient agent, ManagerSettings settings)
+    /// <param name="source">O espelho da WigiDash (<see cref="AgentScreenSource"/>) ou o dispositivo próprio da janela (<see cref="LocalDevice"/>).</param>
+    public MonitorWindow(IScreenSource source, ManagerSettings settings)
     {
-        _agent = agent;
+        _source = source;
         _settings = settings;
+        _bitmap = new WriteableBitmap(source.Size.Width, source.Size.Height, 96, 96, PixelFormats.Bgr565, null);
         Title = "OpenWigiDash — monitor";
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/openwigidash.ico"));
         WindowStyle = WindowStyle.None;
@@ -48,8 +50,8 @@ public sealed class MonitorWindow : Window
         ShowActivated = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Background = Brushes.Black;
-        Width = WigiDashProtocol.Width / 2.0;
-        Height = WigiDashProtocol.Height / 2.0;
+        Width = source.Size.Width / 2.0;
+        Height = source.Size.Height / 2.0;
 
         // Segurar o dedo não pode virar clique direito, nem o Windows desenhar o círculo do toque: o painel
         // tem o próprio long-press.
@@ -119,12 +121,12 @@ public sealed class MonitorWindow : Window
         };
         root.LostMouseCapture += (_, _) => _pressed = false;
 
-        _agent.PreviewChanged += OnPreview;
-        _agent.Changed += OnStatus;
+        _source.PixelsChanged += OnPreview;
+        _source.Changed += OnStatus;
         Closed += (_, _) =>
         {
-            _agent.PreviewChanged -= OnPreview;
-            _agent.Changed -= OnStatus;
+            _source.PixelsChanged -= OnPreview;
+            _source.Changed -= OnStatus;
         };
         OnPreview();
         OnStatus();
@@ -154,8 +156,8 @@ public sealed class MonitorWindow : Window
             if (Monitors.Primary() is { } primary)
             {
                 var dpi = VisualTreeHelper.GetDpi(this);
-                var width = (int)(WigiDashProtocol.Width / 2 * dpi.DpiScaleX);
-                var height = (int)(WigiDashProtocol.Height / 2 * dpi.DpiScaleY);
+                var width = (int)(_source.Size.Width / 2 * dpi.DpiScaleX);
+                var height = (int)(_source.Size.Height / 2 * dpi.DpiScaleY);
                 SetWindowPos(_hwnd, IntPtr.Zero, primary.Work.Left + 48, primary.Work.Top + 48, width, height, SwpNoZOrder | SwpNoActivate);
             }
             ShowOnScreen();
@@ -233,17 +235,17 @@ public sealed class MonitorWindow : Window
 
     private void OnPreview()
     {
-        if (_agent.Preview is not { } pixels)
+        if (_source.Pixels is not { } pixels || pixels.Length < _source.Size.Width * _source.Size.Height * 2)
             return;
-        Dispatcher.BeginInvoke(() => _bitmap.WritePixels(
-            new Int32Rect(0, 0, WigiDashProtocol.Width, WigiDashProtocol.Height), pixels, WigiDashProtocol.Width * 2, 0));
+        var size = _source.Size;
+        Dispatcher.BeginInvoke(() => _bitmap.WritePixels(new Int32Rect(0, 0, size.Width, size.Height), pixels, size.Width * 2, 0));
     }
 
     // Sem a tela (outra sessão, aparelho desligado, sem serviço) a última imagem fica, com o motivo por cima.
     private void OnStatus() => Dispatcher.BeginInvoke(() =>
     {
-        var owner = _agent.Status == AgentStatus.Owner;
-        _status.Text = _agent.Reason;
+        var owner = _source.Live;
+        _status.Text = _source.Reason;
         _status.Visibility = owner ? Visibility.Collapsed : Visibility.Visible;
     });
 
@@ -253,17 +255,18 @@ public sealed class MonitorWindow : Window
         if (_editing)
             return;
         var point = e.GetPosition(_image);
-        var scale = Math.Min(_image.ActualWidth / WigiDashProtocol.Width, _image.ActualHeight / WigiDashProtocol.Height);
+        var size = _source.Size;
+        var scale = Math.Min(_image.ActualWidth / size.Width, _image.ActualHeight / size.Height);
         if (scale <= 0)
             return;
-        var offsetX = (_image.ActualWidth - WigiDashProtocol.Width * scale) / 2;
-        var offsetY = (_image.ActualHeight - WigiDashProtocol.Height * scale) / 2;
-        var x = Math.Clamp((int)((point.X - offsetX) / scale), 0, WigiDashProtocol.Width - 1);
-        var y = Math.Clamp((int)((point.Y - offsetY) / scale), 0, WigiDashProtocol.Height - 1);
-        _ = _agent.TouchAsync(contact, x, y);
+        var offsetX = (_image.ActualWidth - size.Width * scale) / 2;
+        var offsetY = (_image.ActualHeight - size.Height * scale) / 2;
+        var x = Math.Clamp((int)((point.X - offsetX) / scale), 0, size.Width - 1);
+        var y = Math.Clamp((int)((point.Y - offsetY) / scale), 0, size.Height - 1);
+        _ = _source.TouchAsync(contact, x, y);
     }
 
-    private const double Ratio = (double)WigiDashProtocol.Width / WigiDashProtocol.Height;
+    private double Ratio => (double)_source.Size.Width / _source.Size.Height;
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -284,7 +287,9 @@ public sealed class MonitorWindow : Window
                 break;
             }
             case WmSizing:
-                KeepRatio(wParam, lParam);
+                // O espelho guarda a proporção da WigiDash; o dispositivo próprio fica com a forma que a pessoa der.
+                if (_source is not LocalDevice)
+                    KeepRatio(wParam, lParam);
                 handled = true;
                 return new IntPtr(1);
             case WmExitSizeMove:
@@ -295,7 +300,7 @@ public sealed class MonitorWindow : Window
     }
 
     // Redimensionar mantém a proporção da tela do aparelho: a borda puxada manda, a outra dimensão acompanha.
-    private static void KeepRatio(IntPtr wParam, IntPtr lParam)
+    private void KeepRatio(IntPtr wParam, IntPtr lParam)
     {
         var rect = Marshal.PtrToStructure<Monitors.Rect>(lParam);
         var edge = wParam.ToInt32();
