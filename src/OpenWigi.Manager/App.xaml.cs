@@ -351,7 +351,8 @@ public partial class App : System.Windows.Application
     /// <summary>Abre, fecha ou reposiciona a janela no monitor conforme Ajustes. Na thread da UI.</summary>
     private LocalDevice? _local;
     private IDisposable? _mirror;
-    private (bool Own, int Width, int Height)? _monitorShape;
+    private (MonitorMode Mode, int Width, int Height, string? Link)? _monitorShape;
+    private RemoteScreenSource? _remote;
     private bool _updatingMonitor;
     private bool _monitorPending;
 
@@ -397,7 +398,9 @@ public partial class App : System.Windows.Application
 
         // Dispositivo próprio: a grade sai do tamanho da janela. Mudou o tamanho (ou o modo), o painel abre de novo.
         var size = options.Placement is { } placed ? (placed.Width, placed.Height) : (GridGeometry.WigiDash.Screen.Width, GridGeometry.WigiDash.Screen.Height);
-        (bool, int, int) shape = options.OwnDevice ? (true, size.Item1, size.Item2) : (false, 0, 0);
+        (MonitorMode, int, int, string?) shape = options.Mode == MonitorMode.Mirror
+            ? (MonitorMode.Mirror, 0, 0, null)
+            : (options.Mode, size.Item1, size.Item2, options.Mode == MonitorMode.Remote ? options.RemoteLink : null);
         if (_monitor is not null && _monitorShape != shape)
             await CloseMonitorAsync();
 
@@ -405,7 +408,18 @@ public partial class App : System.Windows.Application
         {
             var agent = _services!.GetRequiredService<AgentClient>();
             IScreenSource source;
-            if (options.OwnDevice)
+            if (options.Mode == MonitorMode.Remote)
+            {
+                if (RemoteScreenSource.Create(options.RemoteLink, new PixelSize(size.Item1, size.Item2),
+                        _services!.GetRequiredService<ILoggerFactory>()) is not { } remote)
+                {
+                    // Sem link (ou link que não dá para usar): a janela fica fechada até ele aparecer em Ajustes.
+                    return;
+                }
+                _remote = remote;
+                source = remote;
+            }
+            else if (options.Mode == MonitorMode.OwnDevice)
             {
                 _local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(),
                     new PixelSize(size.Item1, size.Item2), _services!.GetRequiredService<ILoggerFactory>());
@@ -438,6 +452,11 @@ public partial class App : System.Windows.Application
         _monitorShape = null;
         _mirror?.Dispose();
         _mirror = null;
+        if (_remote is { } remote)
+        {
+            _remote = null;
+            await remote.DisposeAsync();
+        }
         if (_local is { } local)
         {
             _local = null;
