@@ -64,9 +64,10 @@ As coordenadas chegam relativas ao widget.
 Tudo o que liga este PC a outras telas fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`), em
 duas partes:
 
-- **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais, Monitores deste PC,
-  e Dispositivos na rede (qualquer aparelho com navegador). Cada linha abre o editor no perfil do dispositivo
-  (**Editar widgets**) e tem um lápis para renomear. Os formulários de adicionar só abrem no botão.
+- **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais (janelas nos
+  monitores), Dispositivos na rede (qualquer aparelho com navegador). Cada linha abre o editor no perfil do dispositivo
+  (**Editar widgets**) e tem um lápis para renomear. Os formulários de adicionar só abrem no botão. No fim, recolhida,
+  fica **Emuladores de WigiDash (para testes)**: as WigiDash simuladas pelo serviço (no código, `DeviceKind.Virtual`).
 - **Este PC exibe** (outro PC desenha, este só mostra): as telas de outros PCs, cada uma numa janela.
 
 Os dois papéis valem ao mesmo tempo. As janelas ficam em `manager.json` como uma lista de `ScreenWindow` (id, tipo,
@@ -80,7 +81,7 @@ O que ela mostra vem do tipo (`ScreenWindowKind`):
 - **Espelho** (`Mirror`, o "Espelhar numa janela" de uma WigiDash USB ou virtual): a prévia que o serviço manda
   daquele dispositivo (`PreviewFrame`, em `ForDevice` para os a mais), com a proporção da WigiDash. O toque vira
   `EmulatedTouch` no aparelho. Só tem imagem enquanto este usuário está com a tela dele.
-- **Monitor deste PC** (`Monitor`): um dispositivo do manager (`LocalDevice`), com perfil `Monitor` preso à janela
+- **Dispositivo virtual** (`Monitor`): um dispositivo do manager (`LocalDevice`), com perfil `Monitor` preso à janela
   (`monitor-<id>`), a tela do tamanho da janela em pixels físicos e painel próprio com os plugins do principal. O
   toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Mudar o tamanho refaz a grade (widget que não
   couber sai; a cópia do layout fica em `backups`). Pode haver vários monitores.

@@ -122,8 +122,8 @@ public sealed class AgentClient : IAsyncDisposable
             foreach (var entry in Devices)
             {
                 var name = entry.Key == string.Empty
-                    ? entry.Kind == IpcDeviceKind.Virtual ? "WigiDash virtual (principal)" : "WigiDash (principal)"
-                    : entry.Kind == IpcDeviceKind.Virtual ? $"WigiDash virtual {++virtuals}" : $"WigiDash {++usb + 1}";
+                    ? entry.Kind == IpcDeviceKind.Virtual ? "Emulador de WigiDash (principal)" : "WigiDash (principal)"
+                    : entry.Kind == IpcDeviceKind.Virtual ? $"Emulador {++virtuals}" : $"WigiDash {++usb + 1}";
                 if (entry.Key == string.Empty)
                     views.Add(new DeviceView(entry, name, ProfileStore.Default.Name, Status == AgentStatus.Owner, true));
                 else
@@ -382,7 +382,7 @@ public sealed class AgentClient : IAsyncDisposable
 
     private const string ReconnectingReason = "A conexão USB com o WigiDash caiu; o serviço está tentando de novo.";
 
-    private const string NoDeviceReason = "WigiDash desconectado. Sem o aparelho? Escolha o WigiDash virtual em Ajustes.";
+    private const string NoDeviceReason = "WigiDash desconectado. Sem o aparelho? Escolha o Emulador de WigiDash em Ajustes.";
 
     private void Set(AgentStatus status, string reason)
     {
@@ -454,7 +454,7 @@ public sealed class AgentClient : IAsyncDisposable
             var number = profiles.Count(p => p.Kind == ProfileKind.WigiDash) + 1;
             profile = new DeviceProfile
             {
-                Name = entry.Kind == IpcDeviceKind.Virtual ? $"WigiDash virtual {number}" : $"WigiDash {number}",
+                Name = entry.Kind == IpcDeviceKind.Virtual ? $"Emulador {number}" : $"WigiDash {number}",
                 Kind = ProfileKind.WigiDash,
                 DeviceId = deviceId,
             };
