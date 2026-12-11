@@ -32,6 +32,7 @@ if (WindowsServiceHelpers.IsWindowsService())
     builder.Services.AddSingleton<IHostLifetime, SessionAwareServiceLifetime>();
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<UsbClaims>();
 builder.Services.AddSingleton<DeviceHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DeviceHost>());
 builder.Services.AddSingleton(sp => new VirtualDisplay(sp.GetRequiredService<TimeProvider>()));
@@ -44,6 +45,17 @@ builder.Services.AddSingleton(sp => new ServiceScreenSettingsStore(ServiceScreen
     sp.GetRequiredService<ILogger<ServiceScreenSettingsStore>>()));
 builder.Services.AddSingleton<SessionBroker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SessionBroker>());
+// Os dispositivos a mais: cada WigiDash a mais no USB e as virtuais a mais pedidas no manager.
+builder.Services.AddSingleton(sp => new ExtraVirtualStore(ExtraVirtualStore.DefaultPath, sp.GetRequiredService<ILogger<ExtraVirtualStore>>()));
+builder.Services.AddSingleton(sp => new DeviceFleet(
+    sp.GetRequiredService<SessionBroker>(), sp.GetRequiredService<IDisplay>(), sp.GetRequiredService<ISessionMonitor>(),
+    sp.GetRequiredService<IOptions<ServiceOptions>>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>(),
+    sp.GetRequiredService<ExtraVirtualStore>(),
+    usbCount: () => OpenWigi.Device.Usb.WinUsbDeviceFinder.FindDevicePaths().Count,
+    createUsb: () => new DeviceHostDisplay(new DeviceHost(sp.GetRequiredService<IOptions<ServiceOptions>>(),
+        sp.GetRequiredService<ILogger<DeviceHost>>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<UsbClaims>())),
+    createVirtual: id => new VirtualDisplay(sp.GetRequiredService<TimeProvider>(), id: id)));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DeviceFleet>());
 builder.Services.AddHostedService<AgentServer>();
 
 builder.Build().Run();
