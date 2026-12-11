@@ -136,32 +136,14 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
     public static async Task<LocalDevice> StartAsync(DashboardHost primary, string key, string name, PixelSize size,
         int columns, int rows, ILoggerFactory loggers, CancellationToken cancellationToken = default)
     {
-        var store = new ProfileStore(primary.Options.DataDirectory);
-        var profiles = store.Load().ToList();
-        if (ProfileStore.Match(profiles, DeviceKind.Monitor, key) is not { } profile)
-        {
-            profile = new DeviceProfile
-            {
-                Name = name,
-                Kind = DeviceKind.Monitor,
-                DeviceId = key,
-                Width = Math.Max(64, size.Width),
-                Height = Math.Max(40, size.Height),
-                Columns = columns,
-                Rows = rows,
-            };
-            profiles.Add(profile);
-            store.Save(profiles);
-        }
-        else if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != columns || profile.Rows != rows
-                 || profile.Name != name)
-        {
-            // A janela mudou de tamanho ou a grade foi escolhida: a automática sai do tamanho novo, a escolhida fica.
-            var resized = profile with { Width = Math.Max(64, size.Width), Height = Math.Max(40, size.Height), Columns = columns, Rows = rows, Name = name };
-            profiles[profiles.IndexOf(profile)] = resized;
-            store.Save(profiles);
-            profile = resized;
-        }
+        var store = ManagerPaths.Profiles;
+        var width = Math.Max(64, size.Width);
+        var height = Math.Max(40, size.Height);
+        // Primeira vez: um perfil vazio com o nome da janela. Depois o perfil acompanha a janela (tamanho e grade): a grade
+        // automática sai do tamanho novo, a escolhida fica. O nome do perfil é dele (dá para trocar na página Perfis).
+        var profile = store.Resolve(key,
+            _ => new DeviceProfile { Name = name, Kind = DeviceKind.Monitor },
+            p => p with { Kind = DeviceKind.Monitor, Width = width, Height = height, Columns = columns, Rows = rows });
 
         var device = new LocalDevice(key, profile);
         var options = store.OptionsFor(profile, primary.Options with { SharedPlugins = primary.Plugins });

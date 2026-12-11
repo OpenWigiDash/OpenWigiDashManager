@@ -62,7 +62,8 @@
     <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Layout</MudText>
         <MudText Typo="Typo.body2" Class="mb-3">
-            Guarde uma cópia das páginas e dos widgets, com as configurações de cada um, ou volte a uma cópia guardada.
+            Guarde uma cópia das páginas e dos widgets da WigiDash principal, com as configurações de cada um, ou volte a
+            uma cópia guardada. Os perfis dos outros dispositivos se exportam na página <MudLink Href="/perfis">Perfis</MudLink>.
         </MudText>
         <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
             <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="ExportLayout" Disabled="_busy"
@@ -73,8 +74,9 @@
 
         <MudText Typo="Typo.body2" Class="mt-4 mb-1">Cópias automáticas</MudText>
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
-            O manager guarda uma cópia do layout ao abrir e antes de cada restauração (as 10 mais novas). Elas têm só as
-            páginas e as posições: widgets tirados depois da cópia voltam com as configurações padrão.
+            O manager guarda uma cópia ao abrir e antes de cada restauração (as 10 mais novas), no mesmo .zip da cópia
+            exportada: páginas, widgets e as configurações de cada um. As cópias de versões antigas, só com as páginas e
+            as posições, continuam na lista.
         </MudText>
         @if (_backups.Count == 0)
         {

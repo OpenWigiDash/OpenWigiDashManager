@@ -1,0 +1,205 @@
+@page "/perfis"
+@using ProfileStore = OpenWigi.Host.Profiles.ProfileStore
+@using DeviceProfile = OpenWigi.Host.Profiles.DeviceProfile
+@using ProfileKind = OpenWigi.Host.Profiles.DeviceKind
+@inject ProfileLibrary Library
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@implements IDisposable
+
+@* A biblioteca de perfis, como a do Stream Deck: perfis guardados que vão e voltam entre os dispositivos. *@
+<MudStack Spacing="4" Style="max-width: 900px">
+    <MudText Typo="Typo.h5">Perfis</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary">
+        Um perfil é um conjunto de páginas e widgets. Cada dispositivo usa um perfil por vez, e dá para trocar aqui ou em
+        <MudLink Href="/conexoes">Conexões</MudLink>. O perfil que sai de um dispositivo fica guardado, com os widgets
+        configurados, para voltar depois. Ligado a um dispositivo de outro tamanho, o perfil ganha a grade dele.
+    </MudText>
+
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.End" Wrap="Wrap.Wrap">
+        @if (_creating)
+        {
+            <MudTextField T="string" @bind-Value="_newName" Label="Nome do perfil" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Style="max-width: 280px" Immediate="true" AutoFocus="true"
+                          OnKeyDown='e => { if (e.Key == "Enter") Create(); }' />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Create" Disabled="@string.IsNullOrWhiteSpace(_newName)">Criar</MudButton>
+            <MudButton Variant="Variant.Text" OnClick="() => _creating = false">Cancelar</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="StartCreate">Novo perfil vazio</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FileUpload" OnClick="Import">Importar...</MudButton>
+        }
+    </MudStack>
+
+    @{
+        var devices = Library.Devices;
+    }
+    @foreach (var profile in Library.Profiles)
+    {
+        var p = profile;
+        var device = Library.DeviceOf(p, devices);
+        <MudPaper Class="pa-3" Outlined="true">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                <MudIcon Icon="@IconOf(p)" Size="Size.Small" />
+                <MudStack Spacing="0" Style="min-width: 220px">
+                    @if (_renaming == p.Id)
+                    {
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                            <MudTextField T="string" @bind-Value="_renameText" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                          AutoFocus="true" Style="max-width: 240px"
+                                          OnKeyDown='@(e => { if (e.Key == "Enter") Rename(p); else if (e.Key == "Escape") _renaming = null; })' />
+                            <MudIconButton Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" OnClick="() => Rename(p)" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="() => _renaming = null" />
+                        </MudStack>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.subtitle2">@p.Name</MudText>
+                    }
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@ProfileLibrary.FormOf(p)</MudText>
+                </MudStack>
+                <MudChip T="string" Size="Size.Small" Color="@(device is null ? Color.Default : Color.Success)">
+                    @(device is null ? "Guardado" : $"Em {device.Label}")
+                </MudChip>
+                <MudSpacer />
+                <MudMenu Label="Usar em" EndIcon="@Icons.Material.Filled.ArrowDropDown" Variant="Variant.Outlined" Size="Size.Small" Dense="true">
+                    @foreach (var target in devices.Where(d => d.DeviceId != p.DeviceId))
+                    {
+                        var t = target;
+                        <MudMenuItem OnClick="() => UseAsync(p, t)">@t.Label</MudMenuItem>
+                    }
+                </MudMenu>
+                <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" title="Renomear" OnClick="() => StartRename(p)" />
+                <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" title="Duplicar" OnClick="() => Duplicate(p)" />
+                <MudIconButton Icon="@Icons.Material.Filled.FileDownload" Size="Size.Small" title="Exportar (.zip)" OnClick="() => Export(p)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error"
+                               Disabled="@(device is not null || p.Id == ProfileStore.DefaultId)"
+                               title='@(p.Id == ProfileStore.DefaultId ? "O perfil original não sai" : device is not null ? "Troque o perfil do dispositivo antes de excluir" : "Excluir")'
+                               OnClick="() => DeleteAsync(p)" />
+            </MudStack>
+        </MudPaper>
+    }
+
+    <MudText Typo="Typo.caption" Color="Color.Secondary">
+        O .zip exportado é o mesmo da cópia do layout em Ajustes, com páginas, widgets e as configurações deles: dá para
+        importar como perfil aqui ou restaurar no lugar do layout de um dispositivo.
+    </MudText>
+</MudStack>
+
+@code {
+    private bool _creating;
+    private string _newName = string.Empty;
+    private Guid? _renaming;
+    private string _renameText = string.Empty;
+
+    protected override void OnInitialized() => Library.Changed += OnChanged;
+
+    public void Dispose() => Library.Changed -= OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private static string IconOf(DeviceProfile profile) => profile.Kind switch
+    {
+        ProfileKind.WigiDash => Icons.Material.Filled.Tablet,
+        ProfileKind.Monitor => Icons.Material.Filled.Monitor,
+        _ => Icons.Material.Filled.Devices,
+    };
+
+    private void StartCreate()
+    {
+        _newName = string.Empty;
+        _creating = true;
+    }
+
+    private void Create()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+            return;
+        var created = Library.Create(_newName);
+        _creating = false;
+        Snackbar.Add($"Perfil \"{created.Name}\" criado. Use \"Usar em\" para pôr num dispositivo.", Severity.Success);
+    }
+
+    private void StartRename(DeviceProfile profile)
+    {
+        _renameText = profile.Name;
+        _renaming = profile.Id;
+    }
+
+    private void Rename(DeviceProfile profile)
+    {
+        if (!string.IsNullOrWhiteSpace(_renameText))
+            Library.Rename(profile.Id, _renameText);
+        _renaming = null;
+    }
+
+    private void Duplicate(DeviceProfile profile) => Run(() =>
+    {
+        var copy = Library.Duplicate(profile.Id, $"{profile.Name} (cópia)");
+        Snackbar.Add($"Perfil \"{copy.Name}\" criado.", Severity.Success);
+    });
+
+    private void Export(DeviceProfile profile)
+    {
+        var path = FilePicker.Save("Exportar perfil", "Perfil do OpenWigiDash (*.zip)|*.zip", $"OpenWigiDash-perfil-{SafeName(profile.Name)}.zip");
+        if (path is null)
+            return;
+        Run(() =>
+        {
+            Library.Export(profile.Id, path);
+            Snackbar.Add($"Perfil exportado para {path}.", Severity.Success);
+        });
+    }
+
+    private void Import()
+    {
+        var path = FilePicker.Open("Importar perfil", "Perfil ou cópia do layout (*.zip)|*.zip");
+        if (path is null)
+            return;
+        Run(() =>
+        {
+            var imported = Library.Import(path);
+            Snackbar.Add($"Perfil \"{imported.Name}\" importado. Use \"Usar em\" para pôr num dispositivo.", Severity.Success);
+        });
+    }
+
+    private async Task UseAsync(DeviceProfile profile, ProfileDevice device)
+    {
+        var confirmed = await Dialogs.ShowMessageBoxAsync("Trocar o perfil?", Library.AssignWarning(profile, device),
+            yesText: "Trocar", cancelText: "Cancelar");
+        if (confirmed != true)
+            return;
+        Run(() =>
+        {
+            Library.Assign(profile.Id, device);
+            Snackbar.Add($"{device.Label} abre de novo com o perfil \"{profile.Name}\".", Severity.Success);
+        });
+    }
+
+    private async Task DeleteAsync(DeviceProfile profile)
+    {
+        var confirmed = await Dialogs.ShowMessageBoxAsync($"Excluir \"{profile.Name}\"?",
+            "As páginas, os widgets e as configurações deles neste perfil são apagados. Para guardar uma cópia, exporte antes.",
+            yesText: "Excluir", cancelText: "Cancelar");
+        if (confirmed != true)
+            return;
+        Run(() => Library.Delete(profile.Id));
+    }
+
+    private void Run(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private static string SafeName(string name) =>
+        string.Concat(name.Select(c => System.IO.Path.GetInvalidFileNameChars().Contains(c) || c == ' ' ? '-' : c));
+}

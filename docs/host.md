@@ -116,8 +116,29 @@ WigiDash, que continua usando o `layout.json` e a pasta `instances` da raiz. Os 
 - Monitores, celulares e outros PCs podem ter a grade escolhida em Conexões (**Grade**: automática ou colunas x
   linhas). A escolhida fica quando a tela muda de tamanho ou o celular gira; as células esticam. Ela fica na
   `ScreenWindow` (monitor) ou no `NetworkPairing` (aparelho na rede) e vai para o perfil quando o painel abre.
-- Um dispositivo pega o perfil com o id dele (`DeviceId`); sem um, o primeiro perfil do mesmo tipo sem id que
-  ninguém pegou (`ProfileStore.Match`).
+- Um dispositivo pega o perfil ligado ao id dele (`DeviceId`, `ProfileStore.Match`), de qualquer tipo. Sem nenhum,
+  ganha um perfil novo vazio (`ProfileStore.Resolve`). Perfil sem id fica guardado na biblioteca: dispositivo novo
+  não pega sozinho. Ids: `principal` (a WigiDash principal), o id de hardware (as outras do serviço),
+  `monitor-<id>` (dispositivo virtual) e o id do pareamento (aparelho na rede).
+- `profiles.json` e as pastas ficam sempre em `%AppData%\OpenWigiDash` (`ManagerPaths.Data`), qualquer que seja o
+  perfil da principal. A principal abre com a pasta do perfil dela (`ProfileStore.ResolvePrimary`): o original, com os
+  dados na raiz, enquanto ele estiver nela.
+
+### Biblioteca de perfis
+
+Como no Stream Deck, o perfil não é preso ao dispositivo. Na página **Perfis** (e no seletor **Perfil** de cada
+dispositivo em Conexões) dá para:
+
+- **Usar em** outro dispositivo (`ProfileStore.Assign`): o perfil que estava lá fica guardado; se o perfil vinha de
+  outro dispositivo, esse ganha um perfil novo vazio. O perfil passa a ter o tipo, a tela e a grade do dispositivo,
+  e widget que não couber sai da página (a cópia automática de antes de abrir guarda tudo). O painel do dispositivo
+  abre de novo (`ProfileLibrary.Reassigned`); na WigiDash principal, o manager fecha e abre de novo.
+- Criar um perfil vazio, **duplicar** (layout, widgets conhecidos e instâncias), renomear e excluir (só perfil
+  guardado; o original, com os dados na raiz, não sai).
+- **Exportar** e **importar** um `.zip`: o mesmo formato da cópia do layout (`LayoutArchive`), com `profile.json`
+  (nome, tipo, tela e grade) a mais. Uma cópia de layout sem `profile.json` também entra, como perfil da WigiDash.
+
+Renomear um dispositivo renomeia o perfil dele só se o perfil ainda tem o nome antigo do dispositivo.
 
 Os plugins carregam uma vez só (`SharedPlugins`) e todos os painéis usam o mesmo catálogo
 (`DashboardOptions.SharedPlugins`). Por isso a conta de um plugin, como a do Discord, vale para todos os

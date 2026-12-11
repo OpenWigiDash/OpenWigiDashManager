@@ -117,6 +117,8 @@ public sealed class AgentClient : IAsyncDisposable
         get
         {
             var views = new List<DeviceView>();
+            // O nome do perfil vem da biblioteca, para acompanhar quando ele é renomeado na página Perfis.
+            var profiles = ManagerPaths.Profiles.Load();
             var usb = 0;
             var virtuals = 0;
             foreach (var entry in Devices)
@@ -125,12 +127,14 @@ public sealed class AgentClient : IAsyncDisposable
                     ? entry.Kind == IpcDeviceKind.Virtual ? "Emulador de WigiDash (principal)" : "WigiDash (principal)"
                     : entry.Kind == IpcDeviceKind.Virtual ? $"Emulador {++virtuals}" : $"WigiDash {++usb + 1}";
                 if (entry.Key == string.Empty)
-                    views.Add(new DeviceView(entry, name, ProfileStore.Default.Name, Status == AgentStatus.Owner, true));
+                    views.Add(new DeviceView(entry, name,
+                        ProfileStore.Match(profiles, ProfileStore.PrimaryDeviceId)?.Name ?? ProfileStore.Default.Name, Status == AgentStatus.Owner, true));
                 else
                 {
                     _extras.TryGetValue(entry.Key, out var extra);
                     _extraState.TryGetValue(entry.Key, out var state);
-                    views.Add(new DeviceView(entry, name, extra?.Profile.Name, state.IsOwner, extra is not null));
+                    var profileName = extra is null ? null : profiles.FirstOrDefault(p => p.Id == extra.Profile.Id)?.Name ?? extra.Profile.Name;
+                    views.Add(new DeviceView(entry, name, profileName, state.IsOwner, extra is not null));
                 }
             }
             lock (_locals)
@@ -138,7 +142,7 @@ public sealed class AgentClient : IAsyncDisposable
                 {
                     var screen = local.Host.Grid.Screen;
                     views.Add(new DeviceView(new DeviceEntry(key, IpcDeviceKind.Virtual, Guid.Empty, true, screen.Width, screen.Height),
-                        local.Name, local.ProfileName, true, true, Local: true));
+                        local.Name, ProfileStore.Match(profiles, LocalProfileId(key))?.Name ?? local.ProfileName, true, true, Local: true));
                 }
             return views;
         }
@@ -444,30 +448,57 @@ public sealed class AgentClient : IAsyncDisposable
 
     private async Task<ExtraDashboard> CreateExtraAsync(DeviceEntry entry, CancellationToken cancellationToken)
     {
-        var store = new ProfileStore(Primary.Options.DataDirectory);
-        var profiles = store.Load().ToList();
-        var taken = _extras.Values.Select(e => e.Profile.Id).Append(ProfileStore.DefaultId).ToHashSet();
+        var store = ManagerPaths.Profiles;
         var deviceId = entry.HardwareId.ToString("D");
-        if (ProfileStore.Match(profiles, ProfileKind.WigiDash, deviceId, taken) is not { } profile)
-        {
-            // Dispositivo novo: ganha um perfil só dele, preso ao id, para voltar o mesmo depois.
-            var number = profiles.Count(p => p.Kind == ProfileKind.WigiDash) + 1;
-            profile = new DeviceProfile
-            {
-                Name = entry.Kind == IpcDeviceKind.Virtual ? $"Emulador {number}" : $"WigiDash {number}",
-                Kind = ProfileKind.WigiDash,
-                DeviceId = deviceId,
-            };
-            profiles.Add(profile);
-            store.Save(profiles);
-            _logger.LogInformation("Perfil novo {Profile} para o dispositivo {Key}", profile.Name, entry.Key);
-        }
+        // Dispositivo novo ganha um perfil vazio, preso ao id, para voltar o mesmo depois. Perfil que veio de outro tipo
+        // de dispositivo (trocado em Conexões) fica com a forma da WigiDash.
+        var profile = store.Resolve(deviceId,
+            _ => new DeviceProfile { Name = entry.Kind == IpcDeviceKind.Virtual ? "Emulador" : "WigiDash", Kind = ProfileKind.WigiDash },
+            p => p.Kind == ProfileKind.WigiDash ? p : p with { Kind = ProfileKind.WigiDash, Width = 0, Height = 0, Columns = 0, Rows = 0 });
 
         var template = Primary.Options with { SharedPlugins = Primary.Plugins };
         var host = new DashboardHost(store.OptionsFor(profile, template), new ConnectionSink(this, entry.Key), _loggerFactory);
         await host.StartAsync(cancellationToken);
         _logger.LogInformation("Painel do dispositivo {Key} aberto com o perfil {Profile}", entry.Key, profile.Name);
         return new ExtraDashboard(entry, profile, host);
+    }
+
+    // O id de perfil dos dispositivos locais: a janela usa a própria chave, o aparelho na rede o id do pareamento.
+    private static string LocalProfileId(string key) =>
+        key.StartsWith("net-", StringComparison.Ordinal) && Guid.TryParseExact(key[4..], "N", out var pairing) ? pairing.ToString("D") : key;
+
+    /// <summary>Nome do perfil da WigiDash principal (o que está na biblioteca agora).</summary>
+    public static string PrimaryProfileName =>
+        ProfileStore.Match(ManagerPaths.Profiles.Load(), ProfileStore.PrimaryDeviceId)?.Name ?? ProfileStore.Default.Name;
+
+    /// <summary>
+    /// O perfil da WigiDash a mais <paramref name="deviceId"/> (o id de hardware) mudou: fecha o painel dela e abre de novo
+    /// com o perfil novo.
+    /// </summary>
+    public async Task ReloadExtraAsync(string deviceId)
+    {
+        ExtraDashboard? closed = null;
+        await _extrasGate.WaitAsync();
+        try
+        {
+            foreach (var (key, extra) in _extras)
+            {
+                if (!string.Equals(extra.Entry.HardwareId.ToString("D"), deviceId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                _extras.Remove(key);
+                closed = extra;
+                break;
+            }
+        }
+        finally
+        {
+            _extrasGate.Release();
+        }
+        if (closed is null)
+            return;
+        await DisposeExtraAsync(closed);
+        await SyncExtrasAsync(CancellationToken.None);
+        Changed?.Invoke();
     }
 
     private async Task DisposeExtraAsync(ExtraDashboard extra)
