@@ -96,6 +96,9 @@ Em comum:
   desligado: a janela some e volta quando ele volta (`DisplaySettingsChanged`).
 - **Mover e ajustar** só no modo de edição, uma janela por vez (`ManagerSettings.EditingScreenWindow`; automático na
   primeira vez).
+- **Menu do botão direito** na própria janela: mover e ajustar, camada, editar widgets (abre o editor no perfil que a
+  janela mostra; não aparece numa tela de outro PC), abrir Conexões e fechar a janela. O toque longo não abre o menu,
+  porque ele é o long-press do painel.
 
 ## Perfis por dispositivo
 

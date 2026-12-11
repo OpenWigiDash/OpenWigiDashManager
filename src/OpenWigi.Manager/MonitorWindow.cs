@@ -28,6 +28,7 @@ public sealed class MonitorWindow : Window
     private readonly IScreenSource _source;
     private readonly ManagerSettings _settings;
     private readonly Guid _id;
+    private readonly MenuItem[] _layerItems;
     private readonly WriteableBitmap _bitmap;
     private readonly Image _image;
     private readonly TextBlock _status;
@@ -39,7 +40,10 @@ public sealed class MonitorWindow : Window
 
     /// <param name="source">O espelho de uma WigiDash (<see cref="AgentScreenSource"/>), o dispositivo próprio da janela (<see cref="LocalDevice"/>) ou a tela de outro PC.</param>
     /// <param name="id">A <see cref="ScreenWindow"/> que esta janela mostra (onde o lugar dela é gravado).</param>
-    public MonitorWindow(IScreenSource source, ManagerSettings settings, Guid id, string name)
+    /// <param name="openRoute">Abre o manager numa página (o "Abrir Conexões" do menu).</param>
+    /// <param name="editWidgets">Abre o editor no perfil do dispositivo; null quando os widgets não são deste PC (tela de outro PC).</param>
+    public MonitorWindow(IScreenSource source, ManagerSettings settings, Guid id, string name, Action<string> openRoute,
+        Action? editWidgets)
     {
         _source = source;
         _settings = settings;
@@ -124,6 +128,49 @@ public sealed class MonitorWindow : Window
         };
         root.LostMouseCapture += (_, _) => _pressed = false;
 
+        // Botão direito: os ajustes desta janela sem abrir o manager. O clique direito nunca vira toque.
+        var menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = name, IsEnabled = false, FontWeight = FontWeights.SemiBold });
+        menu.Items.Add(new Separator());
+        var move = new MenuItem { Header = "Mover e ajustar" };
+        move.Click += (_, _) => _settings.EditingScreenWindow = _editing ? null : _id;
+        menu.Items.Add(move);
+        var layer = new MenuItem { Header = "Camada" };
+        _layerItems =
+        [
+            LayerItem("Sempre por cima", MonitorLayer.Topmost),
+            LayerItem("Como uma janela comum", MonitorLayer.Normal),
+            LayerItem("Atrás de todas", MonitorLayer.Bottom),
+        ];
+        foreach (var item in _layerItems)
+            layer.Items.Add(item);
+        menu.Items.Add(layer);
+        menu.Items.Add(new Separator());
+        if (editWidgets is not null)
+        {
+            var edit = new MenuItem { Header = "Editar widgets" };
+            edit.Click += (_, _) => editWidgets();
+            menu.Items.Add(edit);
+        }
+        var connections = new MenuItem { Header = "Abrir Conexões" };
+        connections.Click += (_, _) => openRoute("/conexoes");
+        menu.Items.Add(connections);
+        menu.Items.Add(new Separator());
+        var close = new MenuItem { Header = "Fechar esta janela" };
+        close.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Enabled = false });
+        };
+        menu.Items.Add(close);
+        menu.Opened += (_, _) =>
+        {
+            move.Header = _editing ? "Concluir mover e ajustar" : "Mover e ajustar";
+            foreach (var item in _layerItems)
+                item.IsChecked = (MonitorLayer)item.Tag == _layer;
+        };
+        root.ContextMenu = menu;
+
         _source.PixelsChanged += OnPreview;
         _source.Changed += OnStatus;
         Closed += (_, _) =>
@@ -133,6 +180,17 @@ public sealed class MonitorWindow : Window
         };
         OnPreview();
         OnStatus();
+    }
+
+    private MenuItem LayerItem(string header, MonitorLayer layer)
+    {
+        var item = new MenuItem { Header = header, Tag = layer, IsCheckable = false };
+        item.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Layer = layer });
+        };
+        return item;
     }
 
     /// <summary>Põe a janela no lugar guardado e aplica camada e modo de edição. Chame na thread da UI.</summary>
