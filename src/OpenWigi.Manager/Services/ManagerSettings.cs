@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -19,7 +21,7 @@ public sealed class ManagerSettings
     private sealed record Stored(bool DarkMode = true, int? Brightness = null, bool ShowWidgetNames = true, bool StartWithWindows = true,
         WindowPlacement? Window = null, bool CheckPluginUpdates = true, DateTimeOffset? LastPluginUpdateCheck = null,
         bool CheckAppUpdates = true, bool BetaAppUpdates = false, DateTimeOffset? LastAppUpdateCheck = null, string? NotifiedAppUpdate = null,
-        WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, MonitorWindowOptions? MonitorWindow = null,
+        WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, IReadOnlyList<ScreenWindow>? ScreenWindows = null,
         bool NetworkDevices = false);
 
     /// <summary>Onde a janela estava ao fechar: posição e tamanho fora do maximizado, e se estava maximizada.</summary>
@@ -160,42 +162,70 @@ public sealed class ManagerSettings
         }
     }
 
-    /// <summary>Janela no monitor (espelho da tela do aparelho): ligada, camada e onde fica.</summary>
-    public MonitorWindowOptions MonitorWindow
+    /// <summary>
+    /// As janelas sem borda nos monitores deste PC: espelhos de uma WigiDash, monitores com perfil próprio e telas de
+    /// outros PCs da rede. Cada uma abre, fecha e fica no seu lugar sozinha.
+    /// </summary>
+    public IReadOnlyList<ScreenWindow> ScreenWindows => _stored.ScreenWindows ?? [];
+
+    /// <summary>A janela com esse id, ou null.</summary>
+    public ScreenWindow? ScreenWindowOf(Guid id) => ScreenWindows.FirstOrDefault(w => w.Id == id);
+
+    /// <summary>Grava a janela (nova ou mudada, pelo id).</summary>
+    public void SaveScreenWindow(ScreenWindow window)
     {
-        get => _stored.MonitorWindow ?? new();
-        set
+        var list = ScreenWindows.ToList();
+        var index = list.FindIndex(w => w.Id == window.Id);
+        if (index >= 0)
         {
-            if (MonitorWindow == value)
+            if (list[index] == window)
                 return;
-            _stored = _stored with { MonitorWindow = value };
-            Save();
-            MonitorWindowChanged?.Invoke();
-            Changed?.Invoke();
+            list[index] = window;
         }
+        else
+        {
+            list.Add(window);
+        }
+        _stored = _stored with { ScreenWindows = list };
+        Save();
+        ScreenWindowsChanged?.Invoke();
+        Changed?.Invoke();
+    }
+
+    public void RemoveScreenWindow(Guid id)
+    {
+        var list = ScreenWindows.Where(w => w.Id != id).ToList();
+        if (list.Count == ScreenWindows.Count)
+            return;
+        _stored = _stored with { ScreenWindows = list };
+        if (_editingScreenWindow == id)
+            _editingScreenWindow = null;
+        Save();
+        ScreenWindowsChanged?.Invoke();
+        Changed?.Invoke();
     }
 
     /// <summary>
-    /// A janela no monitor está no modo de mover e redimensionar. Não fica gravado: o manager sempre abre com
-    /// a janela fixa, e o clique nela vira toque.
+    /// A janela que está no modo de mover e redimensionar (uma por vez). Não fica gravado: o manager sempre abre com
+    /// as janelas fixas, e o clique nelas vira toque.
     /// </summary>
-    public bool MonitorWindowEditing
+    public Guid? EditingScreenWindow
     {
-        get => _monitorWindowEditing;
+        get => _editingScreenWindow;
         set
         {
-            if (_monitorWindowEditing == value)
+            if (_editingScreenWindow == value)
                 return;
-            _monitorWindowEditing = value;
-            MonitorWindowChanged?.Invoke();
+            _editingScreenWindow = value;
+            ScreenWindowsChanged?.Invoke();
             Changed?.Invoke();
         }
     }
 
-    private bool _monitorWindowEditing;
+    private Guid? _editingScreenWindow;
 
-    /// <summary>Mudou a janela no monitor (ligada, camada, lugar ou modo de edição). Vem da thread de quem mudou.</summary>
-    public event Action? MonitorWindowChanged;
+    /// <summary>Mudou alguma janela nos monitores (criada, tirada, ligada, camada, lugar ou modo de edição). Vem da thread de quem mudou.</summary>
+    public event Action? ScreenWindowsChanged;
 
     /// <summary>Nome dos widgets por cima da prévia no editor. Desligado, o tile mostra só o que vai para o aparelho.</summary>
     public bool ShowWidgetNames
@@ -353,22 +383,29 @@ public enum MonitorLayer
     Bottom,
 }
 
+/// <summary>Uma janela sem borda num monitor deste PC.</summary>
+/// <param name="Id">Identidade da janela (o perfil de um monitor próprio fica preso a ela).</param>
+/// <param name="Kind">O que a janela mostra.</param>
+/// <param name="Name">Nome para mostrar em Conexões ("Monitor 5 polegadas", "PC de Casa").</param>
+/// <param name="Target">Espelho: a chave do dispositivo do serviço (vazia = a WigiDash principal). Tela de outro PC: o link de pareamento que o outro PC deu.</param>
 /// <param name="Enabled">A janela está aberta.</param>
 /// <param name="Layer">Camada da janela.</param>
 /// <param name="Placement">Monitor e lugar dentro dele; null = nunca foi posta, abre no monitor principal.</param>
-/// <param name="Mode">O que a janela mostra: a WigiDash, um dispositivo próprio ou a tela que outro PC manda.</param>
-/// <param name="RemoteLink">No modo <see cref="MonitorMode.Remote"/>: o link de pareamento que o outro PC deu.</param>
-public sealed record MonitorWindowOptions(bool Enabled = false, MonitorLayer Layer = MonitorLayer.Topmost,
-    MonitorPlacement? Placement = null, MonitorMode Mode = MonitorMode.Mirror, string? RemoteLink = null);
-
-/// <summary>O que a janela no monitor mostra.</summary>
-public enum MonitorMode
+public sealed record ScreenWindow(Guid Id, ScreenWindowKind Kind, string Name, string? Target = null, bool Enabled = true,
+    MonitorLayer Layer = MonitorLayer.Topmost, MonitorPlacement? Placement = null)
 {
-    /// <summary>A mesma tela da WigiDash principal.</summary>
+    /// <summary>Chave do dispositivo próprio de um monitor (perfil e seletor do editor).</summary>
+    public string MonitorKey => $"monitor-{Id:N}";
+}
+
+/// <summary>O que uma janela no monitor mostra.</summary>
+public enum ScreenWindowKind
+{
+    /// <summary>A mesma tela de uma WigiDash (USB ou virtual) deste PC.</summary>
     Mirror,
 
-    /// <summary>Um dispositivo próprio deste manager, com perfil e grade do tamanho da janela.</summary>
-    OwnDevice,
+    /// <summary>Um dispositivo próprio deste PC, com perfil e grade do tamanho da janela.</summary>
+    Monitor,
 
     /// <summary>A tela que outro PC da rede manda (este PC é o dispositivo pareado de lá).</summary>
     Remote,

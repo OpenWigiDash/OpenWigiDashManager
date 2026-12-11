@@ -14,8 +14,8 @@ namespace OpenWigi.Manager;
 
 /// <summary>
 /// A tela do aparelho numa janela sem borda, presa a um ponto de um monitor: um "WigiDash no monitor".
-/// Por enquanto é um espelho: mostra a mesma cópia da tela que a prévia, e o clique ou o toque nela vira
-/// toque no painel, como se fosse no aparelho.
+/// Mostra o que a fonte dela der (espelho de uma WigiDash, monitor com perfil próprio ou a tela de outro PC), e o
+/// clique ou o toque nela vira toque, como se fosse no aparelho. Pode haver várias, uma por <see cref="ScreenWindow"/>.
 /// </summary>
 /// <remarks>
 /// Não rouba o foco: a janela tem <c>WS_EX_NOACTIVATE</c> e responde <c>MA_NOACTIVATE</c> ao clique, então quem
@@ -27,6 +27,7 @@ public sealed class MonitorWindow : Window
 {
     private readonly IScreenSource _source;
     private readonly ManagerSettings _settings;
+    private readonly Guid _id;
     private readonly WriteableBitmap _bitmap;
     private readonly Image _image;
     private readonly TextBlock _status;
@@ -36,13 +37,15 @@ public sealed class MonitorWindow : Window
     private bool _editing;
     private MonitorLayer _layer;
 
-    /// <param name="source">O espelho da WigiDash (<see cref="AgentScreenSource"/>) ou o dispositivo próprio da janela (<see cref="LocalDevice"/>).</param>
-    public MonitorWindow(IScreenSource source, ManagerSettings settings)
+    /// <param name="source">O espelho de uma WigiDash (<see cref="AgentScreenSource"/>), o dispositivo próprio da janela (<see cref="LocalDevice"/>) ou a tela de outro PC.</param>
+    /// <param name="id">A <see cref="ScreenWindow"/> que esta janela mostra (onde o lugar dela é gravado).</param>
+    public MonitorWindow(IScreenSource source, ManagerSettings settings, Guid id, string name)
     {
         _source = source;
         _settings = settings;
+        _id = id;
         _bitmap = new WriteableBitmap(source.Size.Width, source.Size.Height, 96, 96, PixelFormats.Bgr565, null);
-        Title = "OpenWigiDash — monitor";
+        Title = $"OpenWigiDash — {name}";
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/openwigidash.ico"));
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
@@ -77,7 +80,7 @@ public sealed class MonitorWindow : Window
         };
 
         var done = new Button { Content = "Concluir", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 8, 0, 0) };
-        done.Click += (_, _) => _settings.MonitorWindowEditing = false;
+        done.Click += (_, _) => _settings.EditingScreenWindow = null;
         var hint = new TextBlock
         {
             Text = "Arraste para mover. Puxe as bordas para mudar o tamanho.",
@@ -133,7 +136,7 @@ public sealed class MonitorWindow : Window
     }
 
     /// <summary>Põe a janela no lugar guardado e aplica camada e modo de edição. Chame na thread da UI.</summary>
-    public void Apply(MonitorWindowOptions options, bool editing)
+    public void Apply(ScreenWindow options, bool editing)
     {
         EnsureHandle();
         _layer = options.Layer;
@@ -145,7 +148,11 @@ public sealed class MonitorWindow : Window
     }
 
     /// <summary>Os monitores mudaram (ligou, desligou, mudou a resolução): volta para o lugar guardado.</summary>
-    public void Reposition() => Apply(_settings.MonitorWindow, _settings.MonitorWindowEditing);
+    public void Reposition()
+    {
+        if (_settings.ScreenWindowOf(_id) is { } window)
+            Apply(window, _settings.EditingScreenWindow == _id);
+    }
 
     private void Place(MonitorPlacement? placement)
     {
@@ -191,7 +198,8 @@ public sealed class MonitorWindow : Window
             return;
         var placement = new MonitorPlacement(monitor.Id, monitor.Name,
             rect.Left - monitor.Bounds.Left, rect.Top - monitor.Bounds.Top, rect.Width, rect.Height);
-        _settings.MonitorWindow = _settings.MonitorWindow with { Placement = placement };
+        if (_settings.ScreenWindowOf(_id) is { } window)
+            _settings.SaveScreenWindow(window with { Placement = placement });
     }
 
     private void SetEditing(bool editing)

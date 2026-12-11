@@ -59,41 +59,43 @@ X/Y chegam relativos à área de conteúdo e presos dentro dela.
 
 As coordenadas chegam relativas ao widget.
 
-## Janela no monitor
+## Página Conexões
 
-Ajustes > Janela no monitor mostra a tela do aparelho numa janela sem borda, presa a um ponto de um monitor
-(`src/OpenWigi.Manager/MonitorWindow.cs`). Por enquanto é um espelho: usa a mesma cópia da tela que a prévia
-(o `PreviewFrame` do serviço) e só tem imagem enquanto este usuário está com a tela.
+Tudo o que liga este PC a outras telas fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`), em
+duas partes:
+
+- **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais, Monitores deste PC,
+  e Outros PCs e celulares na rede. Cada linha abre o editor no perfil do dispositivo (**Editar widgets**).
+- **Este PC exibe** (outro PC desenha, este só mostra): as telas de outros PCs, cada uma numa janela.
+
+Os dois papéis valem ao mesmo tempo. As janelas ficam em `manager.json` como uma lista de `ScreenWindow` (id, tipo,
+nome, alvo, ligada, camada, lugar), e o `App` abre uma `MonitorWindow` para cada uma que estiver ligada.
+
+## Janelas nos monitores
+
+Uma `ScreenWindow` é uma janela sem borda presa a um ponto de um monitor (`src/OpenWigi.Manager/MonitorWindow.cs`).
+O que ela mostra vem do tipo (`ScreenWindowKind`):
+
+- **Espelho** (`Mirror`, o "Espelhar numa janela" de uma WigiDash USB ou virtual): a prévia que o serviço manda
+  daquele dispositivo (`PreviewFrame`, em `ForDevice` para os a mais), com a proporção da WigiDash. O toque vira
+  `EmulatedTouch` no aparelho. Só tem imagem enquanto este usuário está com a tela dele.
+- **Monitor deste PC** (`Monitor`): um dispositivo do manager (`LocalDevice`), com perfil `Monitor` preso à janela
+  (`monitor-<id>`), a tela do tamanho da janela em pixels físicos e painel próprio com os plugins do principal. O
+  toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Mudar o tamanho refaz a grade (widget que não
+  couber sai; a cópia do layout fica em `backups`). Pode haver vários monitores.
+- **Tela de outro PC** (`Remote`): este PC vira um dispositivo pareado do outro. O alvo é o link de pareamento de lá
+  (Conexões > Outros PCs > Mostrar link). A `RemoteScreenSource` abre o mesmo WebSocket da página do navegador, com
+  a tela do tamanho da janela; os widgets rodam no outro PC, e daqui só sai o toque. Cai e volta sozinha.
+
+Em comum:
 
 - **Sem roubar foco:** `WS_EX_NOACTIVATE` + `MA_NOACTIVATE`, fora da barra de tarefas e do Alt+Tab (`WS_EX_TOOLWINDOW`).
-  O clique ou o toque vira toque no painel, e o teclado continua na janela em que a pessoa estava.
+  O clique ou o toque vira toque, e o teclado continua na janela em que a pessoa estava.
 - **Camada:** sempre por cima, normal, ou atrás de todas as janelas (o `WM_WINDOWPOSCHANGING` devolve a janela ao fundo).
-- **Lugar:** gravado em `manager.json` pelo caminho do monitor no Windows e relativo ao canto dele, em pixels físicos.
-  Monitor desligado: a janela some e volta quando ele volta (`DisplaySettingsChanged`).
-- **Mover e redimensionar** só no modo de edição (Ajustes, ou automático na primeira vez). Redimensionar mantém a
-  proporção da tela do aparelho.
-
-O plano é a janela virar um dispositivo próprio, com a grade que couber nela: ver a fase multidispositivo.
-
-### O que a janela mostra
-
-Em Ajustes > Janela no monitor > **O que a janela mostra** (`MonitorMode`):
-
-- **A mesma tela da WigiDash** (`Mirror`): o espelho de sempre, com a proporção da WigiDash.
-- **Um dispositivo próprio** (`OwnDevice`): ver abaixo.
-- **A tela de outro PC da rede** (`Remote`): este PC vira um dispositivo pareado do outro. Cole o link de
-  pareamento de lá (Dispositivos > Mostrar QR). A `RemoteScreenSource` abre o mesmo WebSocket da página do
-  navegador, com a tela do tamanho da janela; os widgets rodam no outro PC, e daqui só sai o toque. Cai e volta
-  sozinha.
-
-### Janela como dispositivo próprio
-
-No modo **Um dispositivo próprio**, a janela deixa de espelhar a WigiDash e vira um
-dispositivo do manager (`LocalDevice`): perfil `Monitor` com a tela do tamanho da janela em pixels físicos, painel
-próprio com os plugins do principal, e o toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Nesse
-modo a janela não guarda a proporção da WigiDash. Mudar o tamanho dela refaz a grade (widget que não couber sai; a
-cópia do layout fica em `backups`). O monitor aparece em **Dispositivos** e no seletor do editor, que desenha a grade
-na proporção dele.
+- **Lugar:** gravado pelo caminho do monitor no Windows e relativo ao canto dele, em pixels físicos. Monitor
+  desligado: a janela some e volta quando ele volta (`DisplaySettingsChanged`).
+- **Mover e ajustar** só no modo de edição, uma janela por vez (`ManagerSettings.EditingScreenWindow`; automático na
+  primeira vez).
 
 ## Perfis por dispositivo
 
@@ -115,14 +117,14 @@ dispositivos; as instâncias e as configurações delas são de cada perfil.
 
 O `AgentClient` abre um painel (`DashboardHost`) para cada dispositivo a mais que o serviço lista, com o perfil
 dele (`ProfileStore.Match` pelo id do aparelho; dispositivo novo ganha um perfil só dele). Os painéis a mais usam os
-plugins do principal (`DashboardHost.Plugins`) e mandam os pixels em `ForDevice`. A página **Dispositivos** lista
+plugins do principal (`DashboardHost.Plugins`) e mandam os pixels em `ForDevice`. A página **Conexões** lista
 todos, abre o editor no perfil de cada um e liga até quatro WigiDash virtuais a mais para teste. No editor, o seletor
 **Dispositivo** troca o perfil que está sendo editado.
 
 ## Celular e outro PC na rede
 
-Com **Deixar celulares e outros PCs da rede serem dispositivos** (página Dispositivos), o manager abre um servidor
-na porta 47800 (`NetworkDevices`). **Parear aparelho** cria um código e mostra o QR com o link
+Com **Deixar celulares e outros PCs da rede serem dispositivos** (página Conexões), o manager abre um servidor
+na porta 47800 (`NetworkDevices`). **Parear PC** ou **Parear celular** cria um código e mostra o QR com o link
 `http://<ip-do-pc>:47800/?t=<código>`. A página que abre é só HTML e JavaScript: um canvas do tamanho da tela de lá e
 um WebSocket (`/ws?t=&w=&h=`).
 

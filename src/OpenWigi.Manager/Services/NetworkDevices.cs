@@ -23,7 +23,8 @@ using OpenWigi.Sdk;
 namespace OpenWigi.Manager.Services;
 
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
-public sealed record NetworkPairing(Guid Id, string Name, string Token);
+/// <param name="Pc">Outro PC (pelo navegador ou pelo manager instalado lá); falso = celular ou tablet. Só muda onde aparece em Conexões.</param>
+public sealed record NetworkPairing(Guid Id, string Name, string Token, bool Pc = false);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -96,10 +97,11 @@ public sealed class NetworkDevices : IAsyncDisposable
     /// <summary>O link que o aparelho abre (no QR), num endereço deste PC.</summary>
     public string LinkFor(NetworkPairing pairing, string address) => $"http://{address}:{Port}/?t={Uri.EscapeDataString(pairing.Token)}";
 
-    public NetworkPairing Pair(string name)
+    public NetworkPairing Pair(string name, bool pc = false)
     {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
-        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? "Celular" : name.Trim(), token);
+        var fallback = pc ? "Outro PC" : "Celular";
+        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? fallback : name.Trim(), token, pc);
         lock (_gate)
         {
             _pairings.Add(pairing);

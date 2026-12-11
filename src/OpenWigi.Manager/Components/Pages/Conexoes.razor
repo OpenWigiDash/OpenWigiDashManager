@@ -1,0 +1,412 @@
+@page "/conexoes"
+@page "/dispositivos"
+@using System.Collections.Generic
+@inject AgentClient Agent
+@inject NavigationManager Nav
+@inject NetworkDevices Network
+@inject ManagerSettings Settings
+@implements IDisposable
+
+@* Tudo o que este PC liga a outras telas numa página só: o que ele projeta (desenha para dispositivos) e o que ele
+   exibe (telas que outros PCs desenham para ele). *@
+<MudStack Spacing="4" Style="max-width: 900px">
+    <MudText Typo="Typo.h5">Conexões</MudText>
+
+    <MudStack Spacing="1">
+        <MudText Typo="Typo.h6">Este PC projeta</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Este PC roda os widgets e desenha a tela destes dispositivos. Cada um tem o seu perfil, com páginas e grade só
+            dele; os plugins e as contas deles (como a do Discord) são os mesmos para todos.
+        </MudText>
+    </MudStack>
+
+    @if (Agent.Status is AgentStatus.NoService)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true">@Agent.Reason As WigiDash (USB e virtuais) dependem do serviço.</MudAlert>
+    }
+
+    <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Dispositivos USB</MudText>
+        @{ var usb = ServiceDevices(DeviceKind.Usb); }
+        @if (usb.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">Nenhuma WigiDash no USB agora.</MudText>
+        }
+        @foreach (var device in usb)
+        {
+            @DeviceRow(device)
+        }
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2 d-block">
+            Uma WigiDash a mais no USB aparece aqui sozinha, com um perfil novo preso a ela.
+        </MudText>
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Dispositivos virtuais</MudText>
+        @foreach (var device in ServiceDevices(DeviceKind.Virtual))
+        {
+            @DeviceRow(device)
+        }
+        <MudSelect T="int" Label="WigiDash virtuais a mais" Value="ExtraVirtuals" ValueChanged="SetExtraVirtuals"
+                   Variant="Variant.Outlined" Dense="true" Style="max-width: 320px" Class="mt-3 mb-1"
+                   Disabled="@(Agent.Status is AgentStatus.NoService)">
+            @for (var i = 0; i <= SetExtraVirtualDevices.Max; i++)
+            {
+                var count = i;
+                <MudSelectItem Value="count">@(count == 0 ? "Nenhuma" : count.ToString())</MudSelectItem>
+            }
+        </MudSelect>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+            Para testar sem os aparelhos. Além do aparelho principal (que pode ser virtual, em Ajustes). Vale para todos os
+            usuários deste PC; com a tela em outra sessão, só quem está com ela muda.
+        </MudText>
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Monitores deste PC</MudText>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+            Uma janela sem borda num monitor (como um de 5 polegadas embaixo do principal), com páginas e widgets só dela,
+            numa grade do tamanho da janela. O clique ou o toque nela vira toque, sem tirar o foco da janela em que você
+            está. Mudar o tamanho refaz a grade: widget que não couber sai da página (fica a cópia do layout).
+        </MudText>
+        @foreach (var window in WindowsOf(ScreenWindowKind.Monitor))
+        {
+            var w = window;
+            var view = ViewOf(w.MonitorKey);
+            <MudPaper Class="pa-3 mb-2" Outlined="true">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.Monitor" Size="Size.Small" />
+                    <MudText Typo="Typo.subtitle2">@w.Name</MudText>
+                    @if (w.Placement is { } placed)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@placed.Width x @placed.Height</MudText>
+                    }
+                    <MudSpacer />
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.GridView"
+                               Disabled="@(view is null)" OnClick="() => Edit(w.MonitorKey)">Editar widgets</MudButton>
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" title="Tirar este monitor"
+                                   OnClick="() => Settings.RemoveScreenWindow(w.Id)" />
+                </MudStack>
+                @WindowControls(w)
+            </MudPaper>
+        }
+        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2">
+            <MudTextField T="string" @bind-Value="_monitorName" Label="Nome do monitor" Placeholder="@NextMonitorName" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 260px" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddMonitor">
+                Adicionar monitor
+            </MudButton>
+        </MudStack>
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Outros PCs e celulares na rede</MudText>
+        <MudSwitch T="bool" Value="Settings.NetworkDevices" ValueChanged="SetNetwork" Color="Color.Primary">
+            Deixar outros PCs e celulares da rede serem dispositivos deste PC
+        </MudSwitch>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+            O outro aparelho abre uma página no navegador, sem instalar nada (um PC com o OpenWigiDash instalado também
+            pode usar o link em "Este PC exibe"). A grade sai do tamanho da tela de lá. Só entra quem tem o código do
+            pareamento. A conexão não é criptografada: use em rede de casa. Na primeira vez o Windows pode perguntar se o
+            OpenWigiDash pode usar a rede; permita nas redes privadas.
+        </MudText>
+        @if (Network.Error is { } error)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@error</MudAlert>
+        }
+        @if (Settings.NetworkDevices)
+        {
+            @if (_paired is { } paired && _qr is not null)
+            {
+                <MudPaper Class="pa-3 mb-3" Outlined="true">
+                    <MudStack Row="true" Spacing="4" AlignItems="AlignItems.Center">
+                        <img src="@_qr" alt="QR do pareamento" width="180" height="180" style="image-rendering: pixelated; background: #fff" />
+                        <MudStack Spacing="1">
+                            <MudText Typo="Typo.subtitle2">@(paired.Pc ? $"Abra em {paired.Name} o link abaixo" : $"Aponte a câmera de {paired.Name} para o QR")</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @(paired.Pc ? "No navegador, ou no OpenWigiDash de lá em Conexões > Este PC exibe:" : "Ou abra num navegador da mesma rede:")
+                            </MudText>
+                            @foreach (var address in NetworkDevices.LocalAddresses())
+                            {
+                                <MudText Typo="Typo.body2" Style="font-family: monospace; word-break: break-all">@Network.LinkFor(paired, address)</MudText>
+                            }
+                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="HideQr" Class="align-self-start">Fechar</MudButton>
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            }
+
+            <MudText Typo="Typo.subtitle2" Class="mt-2">Outros PCs</MudText>
+            @PairingList(true)
+            <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="mb-4">
+                <MudTextField T="string" @bind-Value="_pcName" Label="Nome do PC" Placeholder="PC da sala" Variant="Variant.Outlined"
+                              Margin="Margin.Dense" Style="max-width: 260px" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Computer" OnClick="() => Pair(true)">
+                    Parear PC
+                </MudButton>
+            </MudStack>
+
+            <MudText Typo="Typo.subtitle2">Celulares e tablets</MudText>
+            @PairingList(false)
+            <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2">
+                <MudTextField T="string" @bind-Value="_phoneName" Label="Nome do aparelho" Placeholder="Celular" Variant="Variant.Outlined"
+                              Margin="Margin.Dense" Style="max-width: 260px" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.QrCode2" OnClick="() => Pair(false)">
+                    Parear celular
+                </MudButton>
+            </MudStack>
+        }
+    </MudPaper>
+
+    <MudStack Spacing="1" Class="mt-4">
+        <MudText Typo="Typo.h6">Este PC exibe</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Telas que outros PCs desenham para este, cada uma numa janela sem borda num monitor daqui. Os widgets rodam lá;
+            aqui só chega a imagem, e o toque volta para lá. No outro PC, em Conexões > Outros PCs, pareie este PC e
+            copie o link para cá.
+        </MudText>
+    </MudStack>
+
+    <MudPaper Class="pa-4" Outlined="true">
+        @foreach (var window in WindowsOf(ScreenWindowKind.Remote))
+        {
+            var w = window;
+            <MudPaper Class="pa-3 mb-2" Outlined="true">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.Computer" Size="Size.Small" />
+                    <MudText Typo="Typo.subtitle2">@w.Name</MudText>
+                    <MudSpacer />
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" title="Tirar esta tela"
+                                   OnClick="() => Settings.RemoveScreenWindow(w.Id)" />
+                </MudStack>
+                <MudTextField T="string" Label="Link de pareamento" Value="w.Target" ValueChanged="link => SetLink(w, link)"
+                              Placeholder="http://192.168.0.10:47800/?t=..." Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Immediate="false" Class="mb-2" />
+                @if (RemoteScreenSource.SocketUri(w.Target, GridGeometry.WigiDash.Screen) is null)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mb-2">
+                        Este link não parece um link de pareamento: a janela só abre com um link válido.
+                    </MudText>
+                }
+                @WindowControls(w)
+            </MudPaper>
+        }
+        @if (WindowsOf(ScreenWindowKind.Remote).Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">Nenhuma tela de outro PC ainda.</MudText>
+        }
+        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Wrap="Wrap.Wrap">
+            <MudTextField T="string" @bind-Value="_remoteName" Label="Nome" Placeholder="PC de Casa" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 200px" />
+            <MudTextField T="string" @bind-Value="_remoteLink" Label="Link de pareamento do outro PC" Placeholder="http://192.168.0.10:47800/?t=..."
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 340px" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddRemote"
+                       Disabled="@string.IsNullOrWhiteSpace(_remoteLink)">
+                Adicionar tela
+            </MudButton>
+        </MudStack>
+    </MudPaper>
+</MudStack>
+
+@code {
+    private int ExtraVirtuals => Agent.Devices.Count(d => d.Key.StartsWith("virtual-", StringComparison.Ordinal));
+
+    private string _pcName = string.Empty;
+    private string _phoneName = string.Empty;
+    private string _monitorName = string.Empty;
+    private string _remoteName = string.Empty;
+    private string _remoteLink = string.Empty;
+    private NetworkPairing? _paired;
+    private string? _qr;
+
+    protected override void OnInitialized()
+    {
+        Agent.Changed += Refresh;
+        Network.Changed += Refresh;
+        Settings.Changed += Refresh;
+    }
+
+    // As WigiDash do serviço (o principal e as a mais) desse tipo.
+    private List<AgentClient.DeviceView> ServiceDevices(DeviceKind kind) =>
+        Agent.DeviceViews.Where(d => !d.Local && d.Entry.Kind == kind).ToList();
+
+    private AgentClient.DeviceView? ViewOf(string key) => Agent.DeviceViews.FirstOrDefault(d => d.Entry.Key == key);
+
+    private List<ScreenWindow> WindowsOf(ScreenWindowKind kind) => Settings.ScreenWindows.Where(w => w.Kind == kind).ToList();
+
+    private ScreenWindow? MirrorOf(string key) =>
+        Settings.ScreenWindows.FirstOrDefault(w => w.Kind == ScreenWindowKind.Mirror && (w.Target ?? string.Empty) == key);
+
+    private RenderFragment DeviceRow(AgentClient.DeviceView device) => __builder =>
+    {
+        var mirror = MirrorOf(device.Entry.Key);
+        <MudPaper Class="pa-3 mb-2" Outlined="true">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                <MudIcon Icon="@(device.Entry.Kind == DeviceKind.Virtual ? Icons.Material.Filled.DesktopWindows : Icons.Material.Filled.Usb)" Size="Size.Small" />
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.subtitle2">@device.Name</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @device.Entry.Width x @device.Entry.Height · perfil @(device.ProfileName ?? "—")
+                    </MudText>
+                </MudStack>
+                <MudChip T="string" Size="Size.Small" Color="@(device.IsOwner ? Color.Success : Color.Default)">@StateOf(device)</MudChip>
+                <MudSpacer />
+                <MudSwitch T="bool" Value="@(mirror is not null)" ValueChanged="on => SetMirror(device, on)" Color="Color.Primary">
+                    Espelhar numa janela
+                </MudSwitch>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.GridView"
+                           Disabled="@(!device.HasDashboard)" OnClick="() => Edit(device.Entry.Key)">
+                    Editar widgets
+                </MudButton>
+            </MudStack>
+            @if (mirror is not null)
+            {
+                @WindowControls(mirror)
+            }
+        </MudPaper>
+    };
+
+    // Ligada, camada e lugar de uma janela num monitor.
+    private RenderFragment WindowControls(ScreenWindow window) => __builder =>
+    {
+        var editing = Settings.EditingScreenWindow == window.Id;
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap" Class="mt-2">
+            <MudSwitch T="bool" Value="window.Enabled" ValueChanged="on => Settings.SaveScreenWindow(window with { Enabled = on })" Color="Color.Primary">
+                Janela aberta
+            </MudSwitch>
+            <MudSelect T="MonitorLayer" Label="Camada" Value="window.Layer" ValueChanged="layer => Settings.SaveScreenWindow(window with { Layer = layer })"
+                       Variant="Variant.Outlined" Dense="true" Margin="Margin.Dense" Style="max-width: 260px" Disabled="@(!window.Enabled)">
+                <MudSelectItem Value="MonitorLayer.Topmost">Sempre por cima</MudSelectItem>
+                <MudSelectItem Value="MonitorLayer.Normal">Como uma janela comum</MudSelectItem>
+                <MudSelectItem Value="MonitorLayer.Bottom">Atrás de todas</MudSelectItem>
+            </MudSelect>
+            <MudButton Size="Size.Small" Variant="@(editing ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.OpenWith" Disabled="@(!window.Enabled)"
+                       OnClick="() => Settings.EditingScreenWindow = editing ? null : (Guid?)window.Id">
+                @(editing ? "Concluir" : "Mover e ajustar")
+            </MudButton>
+            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                @(window.Placement is { } placement ? $"No monitor {placement.MonitorName}." : "Ainda não foi posta em nenhum monitor.")
+            </MudText>
+        </MudStack>
+    };
+
+    private RenderFragment PairingList(bool pc) => __builder =>
+    {
+        foreach (var pairing in Network.Pairings.Where(p => p.Pc == pc))
+        {
+            var p = pairing;
+            var key = $"net-{p.Id:N}";
+            var connected = Network.IsConnected(p.Id);
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                <MudIcon Icon="@(pc ? Icons.Material.Filled.Computer : Icons.Material.Filled.Smartphone)" Size="Size.Small" />
+                <MudText Typo="Typo.body2">@p.Name</MudText>
+                <MudChip T="string" Size="Size.Small" Color="@(connected ? Color.Success : Color.Default)">
+                    @(connected ? "Conectado" : "Desconectado")
+                </MudChip>
+                <MudSpacer />
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.GridView"
+                           Disabled="@(ViewOf(key) is null)" OnClick="() => Edit(key)" title="Abre quando o aparelho está conectado">
+                    Editar widgets
+                </MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => ShowQr(p)">@(pc ? "Mostrar link" : "Mostrar QR")</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="() => Forget(p)">Esquecer</MudButton>
+            </MudStack>
+        }
+    };
+
+    private void SetMirror(AgentClient.DeviceView device, bool on)
+    {
+        if (MirrorOf(device.Entry.Key) is { } existing)
+        {
+            if (!on)
+                Settings.RemoveScreenWindow(existing.Id);
+            return;
+        }
+        if (on)
+            Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Mirror, device.Name, device.Entry.Key));
+    }
+
+    private string NextMonitorName => $"Monitor {WindowsOf(ScreenWindowKind.Monitor).Count + 1}";
+
+    private void AddMonitor()
+    {
+        var name = string.IsNullOrWhiteSpace(_monitorName) ? NextMonitorName : _monitorName.Trim();
+        Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Monitor, name));
+        _monitorName = string.Empty;
+    }
+
+    private void AddRemote()
+    {
+        var name = string.IsNullOrWhiteSpace(_remoteName) ? $"Outro PC {WindowsOf(ScreenWindowKind.Remote).Count + 1}" : _remoteName.Trim();
+        Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Remote, name, _remoteLink.Trim()));
+        _remoteName = string.Empty;
+        _remoteLink = string.Empty;
+    }
+
+    private void SetLink(ScreenWindow window, string? link) =>
+        Settings.SaveScreenWindow(window with { Target = string.IsNullOrWhiteSpace(link) ? null : link.Trim() });
+
+    private async Task SetNetwork(bool enabled)
+    {
+        Settings.NetworkDevices = enabled;
+        if (enabled)
+            await Network.StartAsync();
+        else
+            await Network.StopAsync();
+    }
+
+    private void Pair(bool pc)
+    {
+        ShowQr(Network.Pair(pc ? _pcName : _phoneName, pc));
+        if (pc)
+            _pcName = string.Empty;
+        else
+            _phoneName = string.Empty;
+    }
+
+    // O QR leva o link no primeiro endereço da rede (o da placa com gateway).
+    private void ShowQr(NetworkPairing pairing)
+    {
+        _paired = pairing;
+        var address = NetworkDevices.LocalAddresses().FirstOrDefault() ?? "localhost";
+        using var generator = new QRCoder.QRCodeGenerator();
+        using var data = generator.CreateQrCode(Network.LinkFor(pairing, address), QRCoder.QRCodeGenerator.ECCLevel.M);
+        _qr = "data:image/png;base64," + Convert.ToBase64String(new QRCoder.PngByteQRCode(data).GetGraphic(8));
+    }
+
+    private void HideQr()
+    {
+        _paired = null;
+        _qr = null;
+    }
+
+    private async Task Forget(NetworkPairing pairing)
+    {
+        if (_paired?.Id == pairing.Id)
+            HideQr();
+        await Network.ForgetAsync(pairing.Id);
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    private static string StateOf(AgentClient.DeviceView device) =>
+        !device.Entry.Connected ? "Desconectado"
+        : device.IsOwner ? "Com você"
+        : "Com outra sessão ou bloqueado";
+
+    private Task SetExtraVirtuals(int count) => Agent.SetExtraVirtualDevicesAsync(count);
+
+    private void Edit(string key)
+    {
+        Agent.SelectEditing(key);
+        Nav.NavigateTo("/widgets");
+    }
+
+    public void Dispose()
+    {
+        Agent.Changed -= Refresh;
+        Network.Changed -= Refresh;
+        Settings.Changed -= Refresh;
+    }
+}
