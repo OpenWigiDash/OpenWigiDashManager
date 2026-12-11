@@ -351,7 +351,23 @@ public sealed class NetworkDevices : IAsyncDisposable
             KeepAliveInterval = TimeSpan.FromSeconds(20),
         });
 
-        var session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, cancellationToken);
+        Session session;
+        try
+        {
+            session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // O painel do aparelho não abriu: a página fica sabendo o porquê (e espera mais a cada tentativa), em vez de
+            // ver a conexão abrir e cair sem explicação.
+            _logger.LogError(ex, "Dispositivo na rede: o painel de {Name} não abriu", pairing.Name);
+            StartupLog.Write($"Dispositivo na rede: o painel de {pairing.Name} não abriu: {ex}");
+            var reason = $"O painel não abriu: {ex.Message}";
+            if (Encoding.UTF8.GetByteCount(reason) > 120)
+                reason = reason[..Math.Min(reason.Length, 40)] + "…";
+            await socket.CloseOutputAsync(WebSocketCloseStatus.InternalServerError, reason, cancellationToken);
+            return;
+        }
         Session? replaced;
         lock (_gate)
         {
@@ -616,14 +632,15 @@ function online() {
 }
 
 // Espera 1, 2, 4, 8 e depois 10 s entre as tentativas, com a barra andando até a próxima.
-function schedule() {
+function schedule(problem) {
   clearTimeout(retry); clearInterval(tick);
   tries++;
   const wait = Math.min(10, 2 ** Math.min(tries - 1, 3)) * 1000, start = Date.now();
   const hint = !navigator.onLine ? 'Este aparelho está sem rede.'
     : tries >= 4 ? 'O PC está ligado, com o OpenWigiDash aberto e na mesma rede? Se ele esqueceu este aparelho, pareie de novo.'
     : 'O PC pode estar reiniciando ou fora da rede.';
-  offline('Sem conexão com o PC', `Tentativa ${tries} · ${hint}`, tries >= 4 ? 'bad' : '');
+  if (problem) offline('O PC recusou a conexão', `Tentativa ${tries} · ${problem}`, 'bad');
+  else offline('Sem conexão com o PC', `Tentativa ${tries} · ${hint}`, tries >= 4 ? 'bad' : '');
   sr.disabled = false;
   sb.style.transition = 'none'; sb.style.width = '0';
   tick = setInterval(() => { sb.style.transition = 'width .25s linear'; sb.style.width = Math.min(100, (Date.now() - start) / wait * 100) + '%'; }, 250);
@@ -648,8 +665,11 @@ function connect() {
   const [w, h] = size();
   ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(t)}&w=${w}&h=${h}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { opened = true; online(); };
+  // Só conta como conectado quando chega a primeira imagem: a conexão pode abrir e o PC recusar logo em seguida.
+  ws.onopen = () => { opened = true; };
+  let first = true;
   ws.onmessage = e => {
+    if (first) { first = false; online(); }
     const v = new DataView(e.data);
     const top = v.getUint16(0, true), rows = v.getUint16(2, true), W = v.getUint16(4, true), H = v.getUint16(6, true);
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -663,12 +683,13 @@ function connect() {
     }
     g.putImageData(d, 0, top);
   };
-  ws.onclose = () => {
+  ws.onclose = e => {
     const wasOpen = opened;
     opened = false;
     if (down) down = false;
-    if (adjusting && wasOpen) { connect(); return; }
-    if (!retry) schedule();
+    if (adjusting && wasOpen && !first) { connect(); return; }
+    adjusting = false;
+    if (!retry) schedule(e.code === 1011 && e.reason ? e.reason : null);
   };
 }
 

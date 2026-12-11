@@ -91,22 +91,32 @@ public sealed class ProfileStore(string dataDirectory)
 
     public static DeviceProfile Default { get; } = new() { Id = DefaultId, Name = "WigiDash", Kind = DeviceKind.WigiDash };
 
+    // Última leitura de cada profiles.json (o manager lê a lista a cada desenho da tela): só relê quando o arquivo muda.
+    private static readonly Dictionary<string, (DateTime Written, long Length, IReadOnlyList<DeviceProfile> Profiles)> Cache = [];
+
     /// <summary>Os perfis gravados; sem arquivo (ou ilegível), só o <see cref="Default"/>. Ids repetidos ficam no primeiro.</summary>
     public IReadOnlyList<DeviceProfile> Load()
     {
-        if (!File.Exists(Path))
+        var file = new FileInfo(Path);
+        if (!file.Exists)
             return [Default];
+        lock (Cache)
+            if (Cache.TryGetValue(Path, out var cached) && cached.Written == file.LastWriteTimeUtc && cached.Length == file.Length)
+                return cached.Profiles;
         List<DeviceProfile>? profiles;
         try
         {
-            profiles = JsonSerializer.Deserialize<List<DeviceProfile>>(File.ReadAllText(Path), Json);
+            profiles = JsonSerializer.Deserialize<List<DeviceProfile>>(ReadShared(Path), Json);
         }
         catch (JsonException)
         {
             return [Default];
         }
         var loaded = (profiles ?? []).Where(p => p is not null).DistinctBy(p => p.Id).ToList();
-        return loaded.Count == 0 ? [Default] : loaded;
+        IReadOnlyList<DeviceProfile> result = loaded.Count == 0 ? [Default] : loaded;
+        lock (Cache)
+            Cache[Path] = (file.LastWriteTimeUtc, file.Length, result);
+        return result;
     }
 
     /// <summary>Grava os perfis (escreve ao lado e troca).</summary>
@@ -115,7 +125,39 @@ public sealed class ProfileStore(string dataDirectory)
         Directory.CreateDirectory(DataDirectory);
         var temp = Path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(profiles.ToList(), Json));
-        File.Move(temp, Path, overwrite: true);
+        // Outra parte do manager pode estar lendo o arquivo nesse instante: a troca espera um pouco e tenta de novo.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, Path, overwrite: true);
+                break;
+            }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 10)
+            {
+                Thread.Sleep(20 * attempt);
+            }
+        }
+        lock (Cache)
+            Cache.Remove(Path);
+    }
+
+    // Lê deixando outro processo ou thread trocar o arquivo ao mesmo tempo (FileShare.Delete), com novas tentativas.
+    private static string ReadShared(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            catch (IOException) when (attempt < 10 && File.Exists(path))
+            {
+                Thread.Sleep(20 * attempt);
+            }
+        }
     }
 
     /// <summary>Pasta do layout e das instâncias do perfil.</summary>
