@@ -12,8 +12,11 @@
 <MudStack Spacing="4" Style="max-width: 900px">
     <MudText Typo="Typo.h5">Conexões</MudText>
 
+    <MudTabs Elevation="0" Outlined="true" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4"
+             @bind-ActivePanelIndex="_tab">
+    <MudTabPanel Text="Este PC projeta" Icon="@Icons.Material.Filled.Cast">
+    <MudStack Spacing="4">
     <MudStack Spacing="1">
-        <MudText Typo="Typo.h6">Este PC projeta</MudText>
         <MudText Typo="Typo.body2" Color="Color.Secondary">
             Este PC roda os widgets e desenha a tela destes dispositivos. Cada um tem o seu perfil, com páginas e grade só
             dele; os plugins e as contas deles (como a do Discord) são os mesmos para todos.
@@ -92,8 +95,10 @@
         }
         <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2">
             <MudTextField T="string" @bind-Value="_monitorName" Label="Nome do monitor" Placeholder="@NextMonitorName" Variant="Variant.Outlined"
-                          Margin="Margin.Dense" Style="max-width: 260px" />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddMonitor">
+                          Margin="Margin.Dense" Style="max-width: 260px" Immediate="true"
+                          Error="@(MonitorNameError is not null)" ErrorText="@MonitorNameError" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddMonitor"
+                       Disabled="@(MonitorNameError is not null)">
                 Adicionar monitor
             </MudButton>
         </MudStack>
@@ -140,8 +145,10 @@
             @PairingList(true)
             <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="mb-4">
                 <MudTextField T="string" @bind-Value="_pcName" Label="Nome do PC" Placeholder="PC da sala" Variant="Variant.Outlined"
-                              Margin="Margin.Dense" Style="max-width: 260px" />
-                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Computer" OnClick="() => Pair(true)">
+                              Margin="Margin.Dense" Style="max-width: 260px" Immediate="true"
+                              Error="@(PairNameError(_pcName) is not null)" ErrorText="@PairNameError(_pcName)" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Computer" OnClick="() => Pair(true)"
+                           Disabled="@(PairNameError(_pcName) is not null)">
                     Parear PC
                 </MudButton>
             </MudStack>
@@ -150,16 +157,22 @@
             @PairingList(false)
             <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2">
                 <MudTextField T="string" @bind-Value="_phoneName" Label="Nome do aparelho" Placeholder="Celular" Variant="Variant.Outlined"
-                              Margin="Margin.Dense" Style="max-width: 260px" />
-                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.QrCode2" OnClick="() => Pair(false)">
+                              Margin="Margin.Dense" Style="max-width: 260px" Immediate="true"
+                              Error="@(PairNameError(_phoneName) is not null)" ErrorText="@PairNameError(_phoneName)" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.QrCode2" OnClick="() => Pair(false)"
+                           Disabled="@(PairNameError(_phoneName) is not null)">
                     Parear celular
                 </MudButton>
             </MudStack>
         }
     </MudPaper>
 
-    <MudStack Spacing="1" Class="mt-4">
-        <MudText Typo="Typo.h6">Este PC exibe</MudText>
+    </MudStack>
+    </MudTabPanel>
+
+    <MudTabPanel Text="Este PC exibe" Icon="@Icons.Material.Filled.ConnectedTv">
+    <MudStack Spacing="4">
+    <MudStack Spacing="1">
         <MudText Typo="Typo.body2" Color="Color.Secondary">
             Telas que outros PCs desenham para este, cada uma numa janela sem borda num monitor daqui. Os widgets rodam lá;
             aqui só chega a imagem, e o toque volta para lá. No outro PC, em Conexões > Outros PCs, pareie este PC e
@@ -179,15 +192,10 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" title="Tirar esta tela"
                                    OnClick="() => Settings.RemoveScreenWindow(w.Id)" />
                 </MudStack>
-                <MudTextField T="string" Label="Link de pareamento" Value="w.Target" ValueChanged="link => SetLink(w, link)"
-                              Placeholder="http://192.168.0.10:47800/?t=..." Variant="Variant.Outlined" Margin="Margin.Dense"
-                              Immediate="false" Class="mb-2" />
-                @if (RemoteScreenSource.SocketUri(w.Target, GridGeometry.WigiDash.Screen) is null)
-                {
-                    <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mb-2">
-                        Este link não parece um link de pareamento: a janela só abre com um link válido.
-                    </MudText>
-                }
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Color="Color.Secondary" />
+                    <MudText Typo="Typo.caption" Style="font-family: monospace; word-break: break-all">@w.Target</MudText>
+                </MudStack>
                 @WindowControls(w)
             </MudPaper>
         }
@@ -196,16 +204,25 @@
             <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">Nenhuma tela de outro PC ainda.</MudText>
         }
         <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Wrap="Wrap.Wrap">
-            <MudTextField T="string" @bind-Value="_remoteName" Label="Nome" Placeholder="PC de Casa" Variant="Variant.Outlined"
-                          Margin="Margin.Dense" Style="max-width: 200px" />
-            <MudTextField T="string" @bind-Value="_remoteLink" Label="Link de pareamento do outro PC" Placeholder="http://192.168.0.10:47800/?t=..."
-                          Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 340px" />
+            <MudTextField T="string" @bind-Value="_remoteName" Label="Nome (opcional)" Placeholder="O nome do outro PC" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 200px" Immediate="true"
+                          Error="@(RemoteNameError is not null)" ErrorText="@RemoteNameError" />
+            <MudTextField T="string" Value="_remoteLink" ValueChanged="SetRemoteLink" Label="Link de pareamento do outro PC"
+                          Placeholder="http://192.168.0.10:47800/?t=..." Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Style="min-width: 340px" Immediate="true"
+                          Error="@(RemoteLinkError is not null)" ErrorText="@RemoteLinkError" />
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddRemote"
-                       Disabled="@string.IsNullOrWhiteSpace(_remoteLink)">
-                Adicionar tela
+                       Disabled="@(_checking || string.IsNullOrWhiteSpace(_remoteLink) || RemoteLinkError is not null || RemoteNameError is not null)">
+                @(_checking ? "Conferindo..." : "Adicionar tela")
             </MudButton>
         </MudStack>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-1">
+            Antes de adicionar, este PC confere se o outro responde e aceita o código.
+        </MudText>
     </MudPaper>
+    </MudStack>
+    </MudTabPanel>
+    </MudTabs>
 </MudStack>
 
 @code {
@@ -216,6 +233,9 @@
     private string _monitorName = string.Empty;
     private string _remoteName = string.Empty;
     private string _remoteLink = string.Empty;
+    private string? _checkError;
+    private bool _checking;
+    private int _tab;
     private NetworkPairing? _paired;
     private string? _qr;
 
@@ -331,21 +351,70 @@
 
     private void AddMonitor()
     {
+        if (MonitorNameError is not null)
+            return;
         var name = string.IsNullOrWhiteSpace(_monitorName) ? NextMonitorName : _monitorName.Trim();
         Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Monitor, name));
         _monitorName = string.Empty;
     }
 
-    private void AddRemote()
+    // Validações: o botão de adicionar só libera sem erro, e o motivo aparece embaixo do campo.
+    private static bool SameName(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.CurrentCultureIgnoreCase);
+
+    private string? MonitorNameError =>
+        !string.IsNullOrWhiteSpace(_monitorName) && WindowsOf(ScreenWindowKind.Monitor).Any(w => SameName(w.Name, _monitorName))
+            ? "Já existe um monitor com esse nome." : null;
+
+    private string? PairNameError(string name) =>
+        !string.IsNullOrWhiteSpace(name) && Network.Pairings.Any(p => SameName(p.Name, name))
+            ? "Já existe um aparelho pareado com esse nome." : null;
+
+    private string? RemoteNameError =>
+        !string.IsNullOrWhiteSpace(_remoteName) && WindowsOf(ScreenWindowKind.Remote).Any(w => SameName(w.Name, _remoteName))
+            ? "Já existe uma tela com esse nome." : null;
+
+    private string? RemoteLinkError
     {
-        var name = string.IsNullOrWhiteSpace(_remoteName) ? $"Outro PC {WindowsOf(ScreenWindowKind.Remote).Count + 1}" : _remoteName.Trim();
-        Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Remote, name, _remoteLink.Trim()));
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_remoteLink))
+                return null;
+            if (RemoteScreenSource.TokenOf(_remoteLink) is not { } token)
+                return "Não é um link de pareamento. Ele é assim: http://IP-do-outro-PC:47800/?t=código";
+            if (Network.PairingOf(token) is not null)
+                return "Este link é deste próprio PC. Abra-o no outro PC, ou copie aqui o link que o outro PC gerou.";
+            if (WindowsOf(ScreenWindowKind.Remote).Any(w => RemoteScreenSource.TokenOf(w.Target) == token))
+                return "Este link já está na lista.";
+            return _checkError;
+        }
+    }
+
+    private void SetRemoteLink(string? link)
+    {
+        _remoteLink = link ?? string.Empty;
+        _checkError = null;
+    }
+
+    private async Task AddRemote()
+    {
+        if (RemoteLinkError is not null || RemoteNameError is not null)
+            return;
+        _checking = true;
+        var link = _remoteLink.Trim();
+        var (pc, error) = await RemoteScreenSource.CheckAsync(link);
+        _checking = false;
+        if (error is not null)
+        {
+            _checkError = error;
+            return;
+        }
+        var name = string.IsNullOrWhiteSpace(_remoteName) ? pc ?? $"Outro PC {WindowsOf(ScreenWindowKind.Remote).Count + 1}" : _remoteName.Trim();
+        if (WindowsOf(ScreenWindowKind.Remote).Any(w => SameName(w.Name, name)))
+            name = $"{name} ({WindowsOf(ScreenWindowKind.Remote).Count + 1})";
+        Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Remote, name, link));
         _remoteName = string.Empty;
         _remoteLink = string.Empty;
     }
-
-    private void SetLink(ScreenWindow window, string? link) =>
-        Settings.SaveScreenWindow(window with { Target = string.IsNullOrWhiteSpace(link) ? null : link.Trim() });
 
     private async Task SetNetwork(bool enabled)
     {
@@ -358,6 +427,8 @@
 
     private void Pair(bool pc)
     {
+        if (PairNameError(pc ? _pcName : _phoneName) is not null)
+            return;
         ShowQr(Network.Pair(pc ? _pcName : _phoneName, pc));
         if (pc)
             _pcName = string.Empty;

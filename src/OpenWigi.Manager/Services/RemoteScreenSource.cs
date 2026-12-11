@@ -65,6 +65,38 @@ public sealed class RemoteScreenSource : IScreenSource, IAsyncDisposable
         return new Uri($"{scheme}://{page.Authority}/ws?t={Uri.EscapeDataString(token)}&w={size.Width}&h={size.Height}");
     }
 
+    /// <summary>O código do link de pareamento (o "t="), ou null se não é um link válido.</summary>
+    public static string? TokenOf(string? link) =>
+        SocketUri(link, new PixelSize(1, 1)) is { } uri ? Uri.UnescapeDataString(uri.Query.Split('&')[0][3..]) : null;
+
+    /// <summary>
+    /// Confere o link antes de adicionar a tela: o outro PC responde e aceita o código? Devolve o nome do outro PC, ou o
+    /// motivo de não dar.
+    /// </summary>
+    public static async Task<(string? Pc, string? Error)> CheckAsync(string link, CancellationToken cancellationToken = default)
+    {
+        if (SocketUri(link, new PixelSize(1, 1)) is not { } socket)
+            return (null, "Não é um link de pareamento.");
+        var check = new UriBuilder(socket) { Scheme = socket.Scheme == "wss" ? "https" : "http", Path = "/check" }.Uri;
+        try
+        {
+            using var handler = new System.Net.Http.SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(4) };
+            using var http = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(6) };
+            using var response = await http.GetAsync(check, cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                return (null, "O outro PC recusou o código. Ele foi esquecido lá? Pareie este PC de novo e copie o link novo.");
+            if (!response.IsSuccessStatusCode)
+                return (null, $"O outro PC respondeu, mas não como esperado ({(int)response.StatusCode}). Os dois estão na mesma versão do OpenWigiDash?");
+            var name = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
+            return (name.Length is > 0 and <= 64 ? name : socket.Host, null);
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException)
+        {
+            return (null, $"{socket.Authority} não respondeu. Os dois PCs estão na mesma rede, e lá em Conexões está ligado " +
+                "\"Deixar outros PCs e celulares da rede serem dispositivos\"? O firewall de lá pode estar bloqueando a porta.");
+        }
+    }
+
     public PixelSize Size { get; }
     public bool Live { get; private set; }
     public string Reason { get; private set; }
