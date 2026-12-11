@@ -238,7 +238,15 @@ public sealed class NetworkDevices : IAsyncDisposable
             else if (Icon(head.Path) is { } icon)
                 await RespondAsync(stream, "200 OK", icon.Type, icon.Bytes, cancellationToken);
             else if (head.Path is "/" or "/index.html")
-                await RespondAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page), cancellationToken);
+            {
+                // O título da aba é o nome que o aparelho ganhou no pareamento (em Conexões).
+                var title = PairingOf(head.QueryValue("t")) is { } paired
+                    ? $"{System.Net.WebUtility.HtmlEncode(paired.Name)} · OpenWigiDash"
+                    : "OpenWigiDash";
+                await RespondAsync(stream, "200 OK", "text/html; charset=utf-8",
+                    Encoding.UTF8.GetBytes(Page.Replace("<title>OpenWigiDash</title>", $"<title>{title}</title>", StringComparison.Ordinal)),
+                    cancellationToken);
+            }
             else
                 await RespondAsync(stream, "404 Not Found", "text/plain; charset=utf-8", "Não encontrado"u8.ToArray(), cancellationToken);
         }
