@@ -35,6 +35,8 @@
     <PackageReference Include="MudBlazor" Version="9.11.0" />
     <!-- QR do pareamento de celular e outro PC na rede (página Dispositivos). -->
     <PackageReference Include="QRCoder" Version="1.6.0" />
+    <!-- GHSA-rqwp-67g9-2w53: o Blazor puxa Microsoft.Extensions.Validation < 10.0.16 (vulnerável). -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
   </ItemGroup>
 
 </Project>
