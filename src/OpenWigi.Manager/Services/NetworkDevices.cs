@@ -208,6 +208,14 @@ public sealed class NetworkDevices : IAsyncDisposable
         {
             if (head.Path == "/ws" && head.IsWebSocket)
                 await ServeWebSocketAsync(stream, head, cancellationToken);
+            else if (head.Path == "/check")
+            {
+                // O manager de outro PC confere o link antes de adicionar a tela: o código vale? Responde o nome deste PC.
+                if (PairingOf(head.QueryValue("t")) is null)
+                    await RespondAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Código inválido"u8.ToArray(), cancellationToken);
+                else
+                    await RespondAsync(stream, "200 OK", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(Environment.MachineName), cancellationToken);
+            }
             else if (head.Path is "/" or "/index.html")
                 await RespondAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page), cancellationToken);
             else
@@ -223,6 +231,14 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
     }
 
+    /// <summary>O aparelho pareado com esse código, ou null.</summary>
+    public NetworkPairing? PairingOf(string? token)
+    {
+        var given = Encoding.UTF8.GetBytes(token ?? string.Empty);
+        lock (_gate)
+            return _pairings.FirstOrDefault(p => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(p.Token), given));
+    }
+
     private static async Task RespondAsync(Stream stream, string status, string type, byte[] body, CancellationToken cancellationToken)
     {
         var header = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -232,11 +248,7 @@ public sealed class NetworkDevices : IAsyncDisposable
 
     private async Task ServeWebSocketAsync(Stream stream, HttpRequestHead head, CancellationToken cancellationToken)
     {
-        NetworkPairing? pairing;
-        lock (_gate)
-            pairing = _pairings.FirstOrDefault(p => CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(p.Token), Encoding.UTF8.GetBytes(head.QueryValue("t") ?? string.Empty)));
-        if (pairing is null)
+        if (PairingOf(head.QueryValue("t")) is not { } pairing)
         {
             await RespondAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Código inválido"u8.ToArray(), cancellationToken);
             return;
