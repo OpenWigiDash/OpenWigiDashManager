@@ -444,7 +444,19 @@ public partial class App : System.Windows.Application
                     source = new AgentScreenSource(agent, window.Target ?? string.Empty);
                     break;
             }
-            var monitor = new MonitorWindow(source, settings, window.Id, window.Name);
+            // Editar widgets: o perfil que a janela mostra (no espelho, o da WigiDash; numa tela de outro PC, os widgets são de lá).
+            string? editKey = window.Kind switch
+            {
+                ScreenWindowKind.Mirror => window.Target ?? string.Empty,
+                ScreenWindowKind.Monitor => window.MonitorKey,
+                _ => null,
+            };
+            Action? editWidgets = editKey is null ? null : () =>
+            {
+                agent.SelectEditing(editKey);
+                ShowMainWindow("/widgets");
+            };
+            var monitor = new MonitorWindow(source, settings, window.Id, window.Name, route => ShowMainWindow(route), editWidgets);
             open = new OpenScreen(monitor, source, shape);
             _screens[window.Id] = open;
             var id = window.Id;
