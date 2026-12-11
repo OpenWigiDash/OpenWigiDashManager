@@ -115,6 +115,8 @@ public partial class App : System.Windows.Application
         agent.Attach(dashboard);
         await dashboard.StartAsync();
         agent.Start();
+        if (settings.NetworkDevices)
+            await _services.GetRequiredService<NetworkDevices>().StartAsync();
 
         _services.GetRequiredService<ManagerSettings>().PreviewDetachRequested +=
             () => Dispatcher.BeginInvoke(new Action(ShowPreviewWindow));
@@ -223,6 +225,8 @@ public partial class App : System.Windows.Application
             };
             return new DashboardHost(options, sp.GetRequiredService<AgentClient>().Sink, sp.GetRequiredService<ILoggerFactory>());
         });
+        services.AddSingleton(sp => new NetworkDevices(sp.GetRequiredService<AgentClient>(), sp.GetRequiredService<DashboardHost>(),
+            sp.GetRequiredService<ILoggerFactory>()));
         // A loja instala na mesma pasta de onde o manager carrega os plugins.
         services.AddSingleton(sp => new PluginStore(sp.GetRequiredService<ManagerSettings>(), sp.GetRequiredService<DashboardHost>(),
             plugins, sp.GetRequiredService<ILoggerFactory>()));
@@ -470,6 +474,8 @@ public partial class App : System.Windows.Application
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _preview?.Close();
         await CloseMonitorAsync();
+        if (_services is not null)
+            await _services.GetRequiredService<NetworkDevices>().DisposeAsync();
         _window?.CloseForExit();
         if (_services is not null)
         {

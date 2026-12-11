@@ -108,6 +108,22 @@ plugins do principal (`DashboardHost.Plugins`) e mandam os pixels em `ForDevice`
 todos, abre o editor no perfil de cada um e liga até quatro WigiDash virtuais a mais para teste. No editor, o seletor
 **Dispositivo** troca o perfil que está sendo editado.
 
+## Celular e outro PC na rede
+
+Com **Deixar celulares e outros PCs da rede serem dispositivos** (página Dispositivos), o manager abre um servidor
+na porta 47800 (`NetworkDevices`). **Parear aparelho** cria um código e mostra o QR com o link
+`http://<ip-do-pc>:47800/?t=<código>`. A página que abre é só HTML e JavaScript: um canvas do tamanho da tela de lá e
+um WebSocket (`/ws?t=&w=&h=`).
+
+- **PC → aparelho:** as linhas da página que mudaram (`PageBuffer.TakeDirty`), com um cabeçalho de 8 bytes (topo,
+  linhas, largura e altura em u16 little-endian) e os pixels em RGB565.
+- **Aparelho → PC:** os toques em texto (`d x y` enquanto o dedo está na tela, `u x y` ao soltar). Eles passam pelo
+  mesmo reconhecedor de gestos da WigiDash virtual.
+- **Perfil:** cada aparelho pareado tem um perfil `Phone` próprio, com a grade do tamanho da tela. Ao girar o
+  aparelho, a página reconecta com o tamanho novo.
+- **Segurança:** sem o código, o servidor recusa. Esquecer o aparelho invalida o código. A conexão é HTTP sem
+  criptografia: é para a rede de casa.
+
 ## Ainda não
 
 A central de ações e gatilhos (fase 7) só registra em log, e a tela de configurações em Razor chega na
