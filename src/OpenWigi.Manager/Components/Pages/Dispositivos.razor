@@ -1,0 +1,94 @@
+@page "/dispositivos"
+@inject AgentClient Agent
+@inject NavigationManager Nav
+@implements IDisposable
+
+<MudStack Spacing="4" Style="max-width: 860px">
+    <MudText Typo="Typo.h5">Dispositivos</MudText>
+
+    <MudPaper Class="pa-4" Outlined="true">
+        @if (Agent.Status is AgentStatus.NoService)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@Agent.Reason</MudText>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                <thead>
+                    <tr>
+                        <th>Dispositivo</th>
+                        <th>Estado</th>
+                        <th>Perfil</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var device in Agent.DeviceViews)
+                    {
+                        <tr>
+                            <td>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                    <MudIcon Icon="@(device.Entry.Kind == DeviceKind.Virtual ? Icons.Material.Filled.DesktopWindows : Icons.Material.Filled.Usb)" Size="Size.Small" />
+                                    <span>@device.Name</span>
+                                </MudStack>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@device.Entry.Width x @device.Entry.Height</MudText>
+                            </td>
+                            <td>@StateOf(device)</td>
+                            <td>@(device.ProfileName ?? "—")</td>
+                            <td class="text-right">
+                                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.GridView"
+                                           Disabled="@(!device.HasDashboard)" OnClick="() => Edit(device.Entry.Key)">
+                                    Editar widgets
+                                </MudButton>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2 d-block">
+                Cada dispositivo mostra o seu próprio perfil: páginas e widgets só dele. Os plugins e as contas deles (como a do
+                Discord) são os mesmos para todos. Uma WigiDash a mais no USB aparece aqui sozinha.
+            </MudText>
+        }
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Para testar sem os aparelhos</MudText>
+        <MudSelect T="int" Label="WigiDash virtuais a mais" Value="ExtraVirtuals" ValueChanged="SetExtraVirtuals"
+                   Variant="Variant.Outlined" Dense="true" Style="max-width: 320px" Class="mb-1"
+                   Disabled="@(Agent.Status is AgentStatus.NoService)">
+            @for (var i = 0; i <= SetExtraVirtualDevices.Max; i++)
+            {
+                var count = i;
+                <MudSelectItem Value="count">@(count == 0 ? "Nenhuma" : count.ToString())</MudSelectItem>
+            }
+        </MudSelect>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+            Além do aparelho principal. Cada uma ganha um perfil próprio e aparece no seletor do editor. Vale para todos os
+            usuários deste PC; com a tela em outra sessão, só quem está com ela muda.
+        </MudText>
+    </MudPaper>
+</MudStack>
+
+@code {
+    private int ExtraVirtuals => Agent.Devices.Count(d => d.Key.StartsWith("virtual-", StringComparison.Ordinal));
+
+    protected override void OnInitialized() => Agent.Changed += Refresh;
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    private static string StateOf(AgentClient.DeviceView device) =>
+        !device.Entry.Connected ? "Desconectado"
+        : device.IsOwner ? "Com você"
+        : "Com outra sessão ou bloqueado";
+
+    private Task SetExtraVirtuals(int count) => Agent.SetExtraVirtualDevicesAsync(count);
+
+    private void Edit(string key)
+    {
+        Agent.SelectEditing(key);
+        Nav.NavigateTo("/widgets");
+    }
+
+    public void Dispose() => Agent.Changed -= Refresh;
+}
