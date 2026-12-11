@@ -49,6 +49,32 @@ public class CompositorTests
     }
 
     [Fact]
+    public async Task Tela_de_outro_tamanho_usa_a_propria_linha_e_altura()
+    {
+        var sink = new RecordingSink();
+        var screen = new PixelSize(1280, 400);
+        var compositor = new Compositor(sink, screen);
+        Assert.Equal(2560, compositor.Stride);
+
+        // Perto do canto de baixo à direita: fora da tela da WigiDash na largura, dentro desta.
+        compositor.Draw(new PixelRect(1200, 380, 10, 10), WidgetFrame.Solid(new PixelSize(10, 10), 255, 0, 0));
+        await compositor.FlushAsync(CancellationToken.None);
+        var write = Assert.Single(sink.Writes);
+        Assert.Equal(380 * 2560, write.Offset);
+        Assert.Equal(10 * 2560, write.Length);
+
+        // Desenho que passa da borda de baixo é cortado na altura desta tela.
+        sink.Writes.Clear();
+        compositor.Draw(new PixelRect(0, 395, 10, 10), WidgetFrame.Solid(new PixelSize(10, 10), 255, 0, 0));
+        await compositor.FlushAsync(CancellationToken.None);
+        Assert.Equal((395 * 2560, 5 * 2560), (sink.Writes[0].Offset, sink.Writes[0].Length));
+
+        sink.Writes.Clear();
+        await compositor.ShowPageAsync([], Transition.None, CancellationToken.None);
+        Assert.Equal(screen.Width * screen.Height * 2, sink.Writes[0].Length);
+    }
+
+    [Fact]
     public async Task Faixas_longe_uma_da_outra_vao_em_envios_separados()
     {
         var sink = new RecordingSink();

@@ -24,7 +24,10 @@ internal sealed class WidgetContext : IWidgetContext
     public Guid InstanceId { get; }
     public IWidgetHost Host { get; }
     public WidgetSize Size { get; }
-    public PixelSize PixelSize => IsFullscreen ? WidgetGrid.Screen : ContentSize;
+    public PixelSize PixelSize => IsFullscreen ? ScreenSize : ContentSize;
+
+    /// <summary>Tela inteira do dispositivo, o tamanho do quadro em tela cheia. O host acerta ao criar.</summary>
+    public PixelSize ScreenSize { get; init; } = WidgetGrid.Screen;
 
     /// <summary>Área de conteúdo fora de tela cheia: a célula menos a moldura da página. O host mantém.</summary>
     public PixelSize ContentSize

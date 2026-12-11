@@ -30,6 +30,9 @@ public sealed record DashboardOptions
     /// para o aparelho e a prévia mostrarem o mesmo que o Canvas em vez de um buraco. null = fica o buraco.
     /// </summary>
     public Func<ProblemTileRequest, WidgetFrame?>? ProblemTile { get; init; }
+
+    /// <summary>Grade e tamanho da tela do dispositivo. Padrão: a WigiDash (10x8 em 1016x592).</summary>
+    public GridGeometry Grid { get; init; } = GridGeometry.WigiDash;
 }
 
 /// <summary>
@@ -64,11 +67,14 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<DashboardHost>();
         _time = time ?? TimeProvider.System;
-        _compositor = new Compositor(sink);
+        _compositor = new Compositor(sink, options.Grid.Screen);
         _catalog = new PluginCatalog(loggerFactory);
         _store = new LayoutStore(Path.Combine(options.DataDirectory, "layout.json"));
         _known = new KnownWidgets(Path.Combine(options.DataDirectory, "known-widgets.json"));
     }
+
+    /// <summary>Grade da tela onde este painel desenha.</summary>
+    public GridGeometry Grid => _options.Grid;
 
     public IReadOnlyList<LoadedWidget> AvailableWidgets => _catalog.Widgets;
     public IReadOnlyList<PluginLoadError> PluginErrors => _catalog.Errors;
@@ -486,9 +492,9 @@ public event Action? LayoutChanged;
         {
             var target = _layout.Pages[page];
             (int Column, int Row)? cell = at is { } p
-                ? p.Column >= 0 && p.Row >= 0 && p.Column + chosen.Columns <= WidgetGrid.Columns && p.Row + chosen.Rows <= WidgetGrid.Rows
+                ? Grid.Fits(p.Column, p.Row, chosen)
                   && !target.Widgets.Any(w => w.Overlaps(p.Column, p.Row, chosen)) ? p : null
-                : target.FindFreeCell(chosen);
+                : target.FindFreeCell(chosen, Grid);
             if (cell is not { } free)
                 return null;
             var placement = new WidgetPlacement
@@ -549,7 +555,7 @@ public event Action? LayoutChanged;
             if (page < 0)
                 return false;
             var placement = _layout.Pages[page].Widgets.First(w => w.InstanceId == instanceId);
-            if (column < 0 || row < 0 || column + placement.Size.Columns > WidgetGrid.Columns || row + placement.Size.Rows > WidgetGrid.Rows)
+            if (!Grid.Fits(column, row, placement.Size))
                 return false;
             if (_layout.Pages[page].Widgets.Any(w => w != placement && w.Overlaps(column, row, placement.Size)))
                 return false;
@@ -609,7 +615,7 @@ public event Action? LayoutChanged;
                 _catalog.Find(source.WidgetId) is not { } widget)
                 return null;
             var target = _layout.Pages[page];
-            if (!target.CanPlace(at.Column, at.Row, source.Size))
+            if (!target.CanPlace(at.Column, at.Row, source.Size, grid: Grid))
                 return null;
 
             var placement = new WidgetPlacement
@@ -669,7 +675,7 @@ public event Action? LayoutChanged;
                 return false;
             var placement = _layout.Pages[from].Widgets.First(w => w.InstanceId == instanceId);
             var target = _layout.Pages[page];
-            if (!target.CanPlace(at.Column, at.Row, placement.Size, except: instanceId))
+            if (!target.CanPlace(at.Column, at.Row, placement.Size, except: instanceId, grid: Grid))
                 return false;
 
             _layout.Pages[from].Widgets.Remove(placement);
@@ -727,7 +733,7 @@ public event Action? LayoutChanged;
                 return true;
             if (_catalog.Find(placement.WidgetId) is not { } widget || !widget.Manifest.SupportedSizes.Contains(size))
                 return false;
-            if (placement.Column + size.Columns > WidgetGrid.Columns || placement.Row + size.Rows > WidgetGrid.Rows)
+            if (!Grid.Fits(placement.Column, placement.Row, size))
                 return false;
             if (_layout.Pages[page].Widgets.Any(w => w != placement && w.Overlaps(placement.Column, placement.Row, size)))
                 return false;
@@ -1086,8 +1092,8 @@ public event Action? LayoutChanged;
     // Lugar do widget na tela: as células com a moldura da página, ou a tela inteira sem moldura.
     private TileShape ShapeOf(WidgetRuntime runtime) =>
         runtime.Context.IsFullscreen
-            ? new TileShape(PixelRect.FromSize(WidgetGrid.Screen))
-            : new TileShape(runtime.Placement.Bounds, FrameOfPage(PageOf(runtime)));
+            ? new TileShape(PixelRect.FromSize(Grid.Screen))
+            : new TileShape(runtime.Placement.BoundsIn(Grid), FrameOfPage(PageOf(runtime)));
 
     private TileFrame FrameOfPage(int page) =>
         page >= 0 && page < _layout.Pages.Count ? _layout.Pages[page].Frame : TileFrame.Default;
@@ -1107,7 +1113,7 @@ public event Action? LayoutChanged;
         var bestDistance = int.MaxValue;
         foreach (var placement in _layout.Pages[CurrentPage].Widgets)
         {
-            var cell = Reach(placement.Bounds);
+            var cell = Reach(placement.BoundsIn(Grid));
             var dx = Math.Max(0, Math.Max(cell.X - x, x - (cell.Right - 1)));
             var dy = Math.Max(0, Math.Max(cell.Y - y, y - (cell.Bottom - 1)));
             if (dx > TouchSlop || dy > TouchSlop)
@@ -1121,13 +1127,13 @@ public event Action? LayoutChanged;
 
     // Célula de um widget para o toque: na borda da grade ela vai até a beira da tela, para a folga
     // das bordas não virar um lugar morto.
-    private static PixelRect Reach(PixelRect cell)
+    private PixelRect Reach(PixelRect cell)
     {
-        var area = WidgetGrid.Area;
+        var area = Grid.Area;
         var left = cell.X <= area.X ? 0 : cell.X;
         var top = cell.Y <= area.Y ? 0 : cell.Y;
-        var right = cell.Right >= area.Right ? WidgetGrid.Screen.Width : cell.Right;
-        var bottom = cell.Bottom >= area.Bottom ? WidgetGrid.Screen.Height : cell.Bottom;
+        var right = cell.Right >= area.Right ? Grid.Screen.Width : cell.Right;
+        var bottom = cell.Bottom >= area.Bottom ? Grid.Screen.Height : cell.Bottom;
         return new PixelRect(left, top, right - left, bottom - top);
     }
 
@@ -1136,7 +1142,8 @@ public event Action? LayoutChanged;
     private async Task SyncGeometryAsync(WidgetRuntime runtime, CancellationToken cancellationToken)
     {
         var frame = FrameOfPage(PageOf(runtime));
-        var size = frame.ContentSize(new PixelSize(runtime.Placement.Bounds.Width, runtime.Placement.Bounds.Height));
+        var bounds = runtime.Placement.BoundsIn(Grid);
+        var size = frame.ContentSize(new PixelSize(bounds.Width, bounds.Height));
         runtime.Context.Frame = frame;
         if (runtime.Context.ContentSize == size)
             return;
@@ -1203,9 +1210,9 @@ public event Action? LayoutChanged;
         var frame = FrameOfPage(page);
         foreach (var placement in _layout.Pages[page].Widgets)
         {
-            if (!placement.FitsGrid || ProblemOf(placement.InstanceId) is not { } problem)
+            if (!placement.FitsIn(Grid) || ProblemOf(placement.InstanceId) is not { } problem)
                 continue;
-            var shape = new TileShape(placement.Bounds, frame);
+            var shape = new TileShape(placement.BoundsIn(Grid), frame);
             var content = shape.Content;
             if (content.Width < 1 || content.Height < 1)
                 continue;
@@ -1255,7 +1262,7 @@ public event Action? LayoutChanged;
         {
             var size = widget.Manifest.SupportedSizes[0];
             var resized = new WidgetPlacement { Column = placement.Column, Row = placement.Row, Size = size };
-            if (!resized.FitsGrid)
+            if (!resized.FitsIn(Grid))
             {
                 _logger.LogWarning("{Name} não cabe em {Column},{Row} no tamanho {Size}; a posição fica vazia",
                     widget.Manifest.Name, placement.Column, placement.Row, size);
@@ -1268,10 +1275,11 @@ public event Action? LayoutChanged;
         var storage = new InstanceStorage(InstancesDirectory, placement.InstanceId);
         var context = new WidgetContext(placement.InstanceId, placement.Size,
             new WidgetHostInfo(widget.PluginDirectory, _loggerFactory, _time, _options.Theme),
-            storage, new LoggingActions(logger), logger, this);
+            storage, new LoggingActions(logger), logger, this) { ScreenSize = Grid.Screen };
         var page = _layout.Pages.FindIndex(p => p.Widgets.Contains(placement));
         context.Frame = FrameOfPage(page);
-        context.ContentSize = context.Frame.ContentSize(new PixelSize(placement.Bounds.Width, placement.Bounds.Height));
+        var bounds = placement.BoundsIn(Grid);
+        context.ContentSize = context.Frame.ContentSize(new PixelSize(bounds.Width, bounds.Height));
         var runtime = new WidgetRuntime(widget, placement, context, logger) { FrameChanged = id => FrameChanged?.Invoke(id) };
         if (await runtime.CreateAsync(cancellationToken))
             _runtimes[placement.InstanceId] = runtime;
@@ -1284,7 +1292,7 @@ public event Action? LayoutChanged;
         foreach (var widget in _catalog.Widgets)
         {
             var size = widget.Manifest.SupportedSizes[0];
-            if (page.FindFreeCell(size) is not { } cell)
+            if (page.FindFreeCell(size, Grid) is not { } cell)
                 break;
             page.Widgets.Add(new WidgetPlacement { WidgetId = widget.Manifest.Id, Column = cell.Column, Row = cell.Row, Size = size });
         }
