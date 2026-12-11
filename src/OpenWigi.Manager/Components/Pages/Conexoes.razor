@@ -92,6 +92,7 @@
                                    OnClick="() => Settings.RemoveScreenWindow(w.Id)" />
                 </MudStack>
                 @WindowControls(w)
+                @(GridControls("m-" + w.Id.ToString("N"), w.Columns, w.Rows, (c, r) => SetMonitorGrid(w, c, r)))
             </MudPaper>
         }
         <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2">
@@ -324,7 +325,8 @@
             var p = pairing;
             var key = $"net-{p.Id:N}";
             var connected = Network.IsConnected(p.Id);
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+            <MudPaper Class="pa-3 mb-2" Outlined="true">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                 <MudIcon Icon="@(pc ? Icons.Material.Filled.Computer : Icons.Material.Filled.Smartphone)" Size="Size.Small" />
                 <MudText Typo="Typo.body2">@p.Name</MudText>
                 <MudChip T="string" Size="Size.Small" Color="@(connected ? Color.Success : Color.Default)">
@@ -338,8 +340,52 @@
                 <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => ShowQr(p)">@(pc ? "Mostrar link" : "Mostrar QR")</MudButton>
                 <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="() => Forget(p)">Esquecer</MudButton>
             </MudStack>
+            @(GridControls("n-" + p.Id.ToString("N"), p.Columns, p.Rows, (c, r) => Network.SetGridAsync(p.Id, c, r)))
+            </MudPaper>
         }
     };
+
+    // Rascunho da grade de cada dispositivo (só vale depois de "Aplicar", porque a grade nova tira os widgets que não couberem).
+    private readonly Dictionary<string, (bool Fixed, int Columns, int Rows)> _gridDraft = [];
+
+    private RenderFragment GridControls(string key, int columns, int rows, Func<int, int, Task> apply) => __builder =>
+    {
+        var saved = (Fixed: columns > 0 && rows > 0, Columns: columns > 0 ? columns : 4, Rows: rows > 0 ? rows : 3);
+        var draft = _gridDraft.GetValueOrDefault(key, saved);
+        var changed = draft.Fixed != saved.Fixed || (draft.Fixed && (draft.Columns != saved.Columns || draft.Rows != saved.Rows));
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mt-2">
+            <MudSelect T="bool" Label="Grade" Value="draft.Fixed" ValueChanged="v => _gridDraft[key] = draft with { Fixed = v }"
+                       Variant="Variant.Outlined" Dense="true" Margin="Margin.Dense" Style="max-width: 200px">
+                <MudSelectItem Value="false">Automática</MudSelectItem>
+                <MudSelectItem Value="true">Escolher colunas e linhas</MudSelectItem>
+            </MudSelect>
+            @if (draft.Fixed)
+            {
+                <MudNumericField T="int" Label="Colunas" Value="draft.Columns" ValueChanged="v => _gridDraft[key] = draft with { Columns = v }"
+                                 Min="1" Max="GridGeometry.MaxCells" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 110px" />
+                <MudNumericField T="int" Label="Linhas" Value="draft.Rows" ValueChanged="v => _gridDraft[key] = draft with { Rows = v }"
+                                 Min="1" Max="GridGeometry.MaxCells" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 110px" />
+            }
+            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!changed)"
+                       OnClick="async () => { _gridDraft.Remove(key); await apply(draft.Fixed ? draft.Columns : 0, draft.Fixed ? draft.Rows : 0); }">
+                Aplicar
+            </MudButton>
+            @if (changed)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Warning">
+                    Widgets que não couberem na grade nova saem da página (fica a cópia do layout).
+                </MudText>
+            }
+        </MudStack>
+    };
+
+    private Task SetMonitorGrid(ScreenWindow window, int columns, int rows)
+    {
+        // Lida de novo: a janela pode ter mudado de lugar desde que a página desenhou.
+        if (Settings.ScreenWindowOf(window.Id) is { } current)
+            Settings.SaveScreenWindow(current with { Columns = columns, Rows = rows });
+        return Task.CompletedTask;
+    }
 
     private void SetMirror(AgentClient.DeviceView device, bool on)
     {

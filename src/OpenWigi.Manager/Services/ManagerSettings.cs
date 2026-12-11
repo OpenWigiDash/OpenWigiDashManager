@@ -391,8 +391,9 @@ public enum MonitorLayer
 /// <param name="Enabled">A janela está aberta.</param>
 /// <param name="Layer">Camada da janela.</param>
 /// <param name="Placement">Monitor e lugar dentro dele; null = nunca foi posta, abre no monitor principal.</param>
+/// <param name="Columns">Monitor próprio: colunas e linhas da grade; 0 x 0 = as que cabem na janela.</param>
 public sealed record ScreenWindow(Guid Id, ScreenWindowKind Kind, string Name, string? Target = null, bool Enabled = true,
-    MonitorLayer Layer = MonitorLayer.Topmost, MonitorPlacement? Placement = null)
+    MonitorLayer Layer = MonitorLayer.Topmost, MonitorPlacement? Placement = null, int Columns = 0, int Rows = 0)
 {
     /// <summary>Chave do dispositivo próprio de um monitor (perfil e seletor do editor).</summary>
     public string MonitorKey => $"monitor-{Id:N}";
