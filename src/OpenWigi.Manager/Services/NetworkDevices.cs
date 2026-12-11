@@ -235,6 +235,8 @@ public sealed class NetworkDevices : IAsyncDisposable
                 else
                     await RespondAsync(stream, "200 OK", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(Environment.MachineName), cancellationToken);
             }
+            else if (Icon(head.Path) is { } icon)
+                await RespondAsync(stream, "200 OK", icon.Type, icon.Bytes, cancellationToken);
             else if (head.Path is "/" or "/index.html")
                 await RespondAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page), cancellationToken);
             else
@@ -248,6 +250,26 @@ public sealed class NetworkDevices : IAsyncDisposable
         {
             _logger.LogError(ex, "Dispositivo na rede: falha na conexão");
         }
+    }
+
+    // O ícone do OpenWigiDash para a aba do navegador e o atalho na tela inicial (embutidos no manager).
+    private static (string Type, byte[] Bytes)? Icon(string path)
+    {
+        var (resource, type) = path switch
+        {
+            "/favicon.ico" => ("openwigidash.ico", "image/x-icon"),
+            "/icon.svg" => ("openwigidash.svg", "image/svg+xml"),
+            "/icon-256.png" => ("openwigidash-256.png", "image/png"),
+            _ => ((string?)null, (string?)null),
+        };
+        if (resource is null || type is null)
+            return null;
+        using var stream = typeof(NetworkDevices).Assembly.GetManifestResourceStream($"OpenWigi.Manager.Web.{resource}");
+        if (stream is null)
+            return null;
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return (type, copy.ToArray());
     }
 
     /// <summary>O aparelho pareado com esse código, ou null.</summary>
@@ -506,6 +528,9 @@ public sealed class NetworkDevices : IAsyncDisposable
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
 <title>OpenWigiDash</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/icon-256.png">
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
