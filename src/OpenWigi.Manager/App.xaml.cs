@@ -123,7 +123,7 @@ public partial class App : System.Windows.Application
         _services.GetRequiredService<PluginStore>().RestartRequested +=
             () => Dispatcher.BeginInvoke(new Action(RestartApp));
         _tray = new TrayIcon(agent, a => Dispatcher.BeginInvoke(a), ShowMainWindow, ShowPreviewWindow, ExitApp);
-        settings.MonitorWindowChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMonitorWindow));
+        settings.ScreenWindowsChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMonitorWindow));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         UpdateMonitorWindow();
         _services.GetRequiredService<AppUpdates>().ExitRequested += () => Dispatcher.BeginInvoke(new Action(ExitApp));
@@ -346,18 +346,16 @@ public partial class App : System.Windows.Application
         _preview.Activate();
     }
 
-    private MonitorWindow? _monitor;
+    // As janelas abertas nos monitores, pelo id da ScreenWindow: a janela, o que ela mostra e a "forma" com que foi
+    // aberta (mudou a forma, ela abre de novo).
+    private sealed record OpenScreen(MonitorWindow Window, IScreenSource Source, (ScreenWindowKind Kind, int Width, int Height, string? Target) Shape);
 
-    /// <summary>Abre, fecha ou reposiciona a janela no monitor conforme Ajustes. Na thread da UI.</summary>
-    private LocalDevice? _local;
-    private IDisposable? _mirror;
-    private (MonitorMode Mode, int Width, int Height, string? Link)? _monitorShape;
-    private RemoteScreenSource? _remote;
+    private readonly Dictionary<Guid, OpenScreen> _screens = [];
     private bool _updatingMonitor;
     private bool _monitorPending;
 
-    // Liga, desliga ou troca a janela no monitor. Async (o painel próprio do monitor abre os widgets), então pedidos que
-    // chegam no meio (o lugar gravado a cada arrasto) são juntados e rodam de novo no fim.
+    // Abre, fecha ou troca as janelas nos monitores conforme Conexões. Async (o painel de um monitor próprio abre os
+    // widgets), então pedidos que chegam no meio (o lugar gravado a cada arrasto) são juntados e rodam de novo no fim.
     private async void UpdateMonitorWindow()
     {
         if (_updatingMonitor)
@@ -371,13 +369,13 @@ public partial class App : System.Windows.Application
             do
             {
                 _monitorPending = false;
-                await UpdateMonitorWindowAsync();
+                await UpdateScreensAsync();
             }
             while (_monitorPending);
         }
         catch (Exception ex)
         {
-            _services?.GetRequiredService<ILoggerFactory>().CreateLogger<App>().LogError(ex, "Falha ao abrir a janela no monitor");
+            _services?.GetRequiredService<ILoggerFactory>().CreateLogger<App>().LogError(ex, "Falha ao abrir as janelas nos monitores");
         }
         finally
         {
@@ -385,89 +383,119 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private async Task UpdateMonitorWindowAsync()
+    private async Task UpdateScreensAsync()
     {
         var settings = _services!.GetRequiredService<ManagerSettings>();
-        var options = settings.MonitorWindow;
-        if (!options.Enabled)
+        var wanted = settings.ScreenWindows.Where(w => w.Enabled).ToDictionary(w => w.Id);
+        if (settings.EditingScreenWindow is { } editing && !wanted.ContainsKey(editing))
+            settings.EditingScreenWindow = null;
+
+        foreach (var id in _screens.Keys.Where(id => !wanted.ContainsKey(id)).ToList())
+            await CloseScreenAsync(id);
+
+        foreach (var window in wanted.Values)
         {
-            settings.MonitorWindowEditing = false;
-            await CloseMonitorAsync();
-            return;
+            try
+            {
+                await UpdateScreenAsync(settings, window);
+            }
+            catch (Exception ex)
+            {
+                _services!.GetRequiredService<ILoggerFactory>().CreateLogger<App>()
+                    .LogError(ex, "Falha ao abrir a janela {Name} no monitor", window.Name);
+            }
+        }
+    }
+
+    private async Task UpdateScreenAsync(ManagerSettings settings, ScreenWindow window)
+    {
+        // Monitor próprio e tela de outro PC: a grade sai do tamanho da janela. Mudou o tamanho (ou o alvo), abre de novo.
+        var size = window.Placement is { } placed ? new PixelSize(placed.Width, placed.Height) : GridGeometry.WigiDash.Screen;
+        var shape = window.Kind == ScreenWindowKind.Mirror
+            ? (window.Kind, 0, 0, window.Target ?? string.Empty)
+            : (window.Kind, size.Width, size.Height, window.Kind == ScreenWindowKind.Remote ? window.Target : null);
+        if (_screens.TryGetValue(window.Id, out var open) && open.Shape != shape)
+        {
+            await CloseScreenAsync(window.Id);
+            open = null;
         }
 
-        // Dispositivo próprio: a grade sai do tamanho da janela. Mudou o tamanho (ou o modo), o painel abre de novo.
-        var size = options.Placement is { } placed ? (placed.Width, placed.Height) : (GridGeometry.WigiDash.Screen.Width, GridGeometry.WigiDash.Screen.Height);
-        (MonitorMode, int, int, string?) shape = options.Mode == MonitorMode.Mirror
-            ? (MonitorMode.Mirror, 0, 0, null)
-            : (options.Mode, size.Item1, size.Item2, options.Mode == MonitorMode.Remote ? options.RemoteLink : null);
-        if (_monitor is not null && _monitorShape != shape)
-            await CloseMonitorAsync();
-
-        if (_monitor is null)
+        var editing = settings.EditingScreenWindow == window.Id;
+        if (open is null)
         {
             var agent = _services!.GetRequiredService<AgentClient>();
+            var loggers = _services!.GetRequiredService<ILoggerFactory>();
             IScreenSource source;
-            if (options.Mode == MonitorMode.Remote)
+            switch (window.Kind)
             {
-                if (RemoteScreenSource.Create(options.RemoteLink, new PixelSize(size.Item1, size.Item2),
-                        _services!.GetRequiredService<ILoggerFactory>()) is not { } remote)
-                {
-                    // Sem link (ou link que não dá para usar): a janela fica fechada até ele aparecer em Ajustes.
-                    return;
-                }
-                _remote = remote;
-                source = remote;
+                case ScreenWindowKind.Remote:
+                    // Sem link (ou link que não dá para usar): a janela fica fechada até ele aparecer em Conexões.
+                    if (RemoteScreenSource.Create(window.Target, size, loggers) is not { } remote)
+                        return;
+                    source = remote;
+                    break;
+                case ScreenWindowKind.Monitor:
+                    var local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(), window.MonitorKey,
+                        window.Name, size, loggers);
+                    agent.RegisterLocal(local.Key, window.Name, local.Profile.Name, local.Host);
+                    source = local;
+                    break;
+                default:
+                    source = new AgentScreenSource(agent, window.Target ?? string.Empty);
+                    break;
             }
-            else if (options.Mode == MonitorMode.OwnDevice)
+            var monitor = new MonitorWindow(source, settings, window.Id, window.Name);
+            open = new OpenScreen(monitor, source, shape);
+            _screens[window.Id] = open;
+            var id = window.Id;
+            monitor.Closed += (_, _) =>
             {
-                _local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(),
-                    new PixelSize(size.Item1, size.Item2), _services!.GetRequiredService<ILoggerFactory>());
-                agent.RegisterLocal(LocalDevice.MonitorKey, "Monitor", _local.Profile.Name, _local.Host);
-                source = _local;
-            }
-            else
-            {
-                var mirror = new AgentScreenSource(agent);
-                _mirror = mirror;
-                source = mirror;
-            }
-            _monitor = new MonitorWindow(source, settings);
-            _monitorShape = shape;
-            _monitor.Closed += (_, _) => _monitor = null;
+                if (_screens.TryGetValue(id, out var current) && current.Window == monitor)
+                    _screens.Remove(id);
+            };
             // Nunca foi posta: abre no modo de edição, para a pessoa levar a janela até o monitor que quer.
-            if (options.Placement is null && !settings.MonitorWindowEditing)
+            if (window.Placement is null && settings.EditingScreenWindow is null)
             {
-                settings.MonitorWindowEditing = true; // avisa de novo, e o próximo UpdateMonitorWindow aplica
+                settings.EditingScreenWindow = window.Id; // avisa de novo, e a próxima rodada aplica
                 return;
             }
         }
-        _monitor.Apply(options, settings.MonitorWindowEditing);
+        open.Window.Apply(window, editing);
     }
 
-    private async Task CloseMonitorAsync()
+    private async Task CloseScreenAsync(Guid id)
     {
-        _monitor?.Close();
-        _monitor = null;
-        _monitorShape = null;
-        _mirror?.Dispose();
-        _mirror = null;
-        if (_remote is { } remote)
+        if (!_screens.Remove(id, out var open))
+            return;
+        open.Window.Close();
+        switch (open.Source)
         {
-            _remote = null;
-            await remote.DisposeAsync();
+            case LocalDevice local:
+                _services?.GetRequiredService<AgentClient>().UnregisterLocal(local.Key);
+                await local.DisposeAsync();
+                break;
+            case IAsyncDisposable asyncDisposable:
+                await asyncDisposable.DisposeAsync();
+                break;
+            case IDisposable disposable:
+                disposable.Dispose();
+                break;
         }
-        if (_local is { } local)
-        {
-            _local = null;
-            _services?.GetRequiredService<AgentClient>().UnregisterLocal(LocalDevice.MonitorKey);
-            await local.DisposeAsync();
-        }
+    }
+
+    private async Task CloseScreensAsync()
+    {
+        foreach (var id in _screens.Keys.ToList())
+            await CloseScreenAsync(id);
     }
 
     // Monitor ligado, desligado ou com outra resolução: a janela volta para o monitor dela, ou some sem ele.
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
-        Dispatcher.BeginInvoke(new Action(() => _monitor?.Reposition()));
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            foreach (var open in _screens.Values.ToList())
+                open.Window.Reposition();
+        }));
 
     private void WaitForShowSignal()
     {
@@ -492,7 +520,7 @@ public partial class App : System.Windows.Application
         _tray?.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _preview?.Close();
-        await CloseMonitorAsync();
+        await CloseScreensAsync();
         if (_services is not null)
             await _services.GetRequiredService<NetworkDevices>().DisposeAsync();
         _window?.CloseForExit();

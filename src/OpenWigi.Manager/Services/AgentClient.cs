@@ -171,6 +171,45 @@ public sealed class AgentClient : IAsyncDisposable
     public event Action? Changed;
     public event Action? PreviewChanged;
 
+    /// <summary>Chegou imagem nova de um dispositivo do serviço (a chave dele; vazia = o principal).</summary>
+    public event Action<string>? DevicePreviewChanged;
+
+    // A última imagem de cada dispositivo a mais, para os espelhos em janela.
+    private readonly Dictionary<string, byte[]> _extraPreview = [];
+
+    /// <summary>A última imagem do dispositivo (chave vazia = o principal), ou null.</summary>
+    public byte[]? PreviewOf(string key)
+    {
+        if (key.Length == 0)
+            return Preview;
+        lock (_extraPreview)
+            return _extraPreview.GetValueOrDefault(key);
+    }
+
+    /// <summary>A tela do dispositivo está com este usuário.</summary>
+    public bool IsOwnerOf(string key) =>
+        key.Length == 0 ? Status == AgentStatus.Owner : _extraState.TryGetValue(key, out var state) && state.IsOwner;
+
+    /// <summary>Por que a tela do dispositivo não está com este usuário (vazio quando está).</summary>
+    public string ReasonOf(string key)
+    {
+        if (key.Length == 0)
+            return Reason;
+        if (IsOwnerOf(key))
+            return string.Empty;
+        if (!Devices.Any(d => d.Key == key))
+            return "Este dispositivo não está conectado.";
+        return _extraState.TryGetValue(key, out var state) && state.Status is { Connected: false }
+            ? "Este dispositivo não está conectado."
+            : "A tela deste dispositivo está com outra sessão ou o PC está bloqueado.";
+    }
+
+    /// <summary>Toque emulado num dispositivo do serviço (vale só com a tela dele com este usuário).</summary>
+    public Task TouchAsync(string key, TouchContact contact, int x, int y) =>
+        key.Length == 0 ? TouchAsync(contact, x, y)
+        : IsOwnerOf(key) ? SendAsync(new ForDevice(key, new EmulatedTouch(contact, x, y)))
+        : Task.CompletedTask;
+
     /// <summary>Destino dos pixels do painel: o serviço, pelo canal atual.</summary>
     public IDisplaySink Sink => new ConnectionSink(this);
 
@@ -332,6 +371,7 @@ public sealed class AgentClient : IAsyncDisposable
                 case PreviewFrame frame:
                     Preview = frame.Pixels;
                     PreviewChanged?.Invoke();
+                    DevicePreviewChanged?.Invoke(string.Empty);
                     break;
                 case IpcError error:
                     Set(AgentStatus.NoService, $"O serviço recusou a conexão: {error.Message}");
@@ -369,6 +409,8 @@ public sealed class AgentClient : IAsyncDisposable
                     continue;
                 }
                 _extras.Remove(key);
+                lock (_extraPreview)
+                    _extraPreview.Remove(key);
                 await DisposeExtraAsync(extra);
             }
             foreach (var key in _extraState.Keys.Where(k => !Devices.Any(d => d.Key == k)).ToList())
@@ -382,6 +424,9 @@ public sealed class AgentClient : IAsyncDisposable
                 {
                     var extra = await CreateExtraAsync(entry, cancellationToken);
                     _extras[entry.Key] = extra;
+                    // A imagem dele, para espelhar numa janela (o serviço só manda com a tela com este usuário).
+                    if (_connection is { } connection)
+                        await connection.SendAsync(new ForDevice(entry.Key, new SubscribePreview(true)), cancellationToken);
                     if (_extraState.TryGetValue(entry.Key, out var state) && state.IsOwner)
                         await extra.Host.ActivateAsync(true, cancellationToken);
                 }
@@ -457,6 +502,11 @@ public sealed class AgentClient : IAsyncDisposable
                 break;
             case Gesture gesture when extra is not null:
                 _ = extra.Host.HandleGestureAsync(gesture.Event, cancellationToken);
+                return;
+            case PreviewFrame frame:
+                lock (_extraPreview)
+                    _extraPreview[envelope.Device] = frame.Pixels;
+                DevicePreviewChanged?.Invoke(envelope.Device);
                 return;
             default:
                 return;

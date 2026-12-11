@@ -32,34 +32,45 @@ public interface IScreenSource
     Task TouchAsync(TouchContact contact, int x, int y);
 }
 
-/// <summary>Espelho da WigiDash principal: a prévia que o serviço manda, e o toque vira toque emulado no aparelho.</summary>
+/// <summary>
+/// Espelho de uma WigiDash do serviço (a principal ou uma a mais, USB ou virtual): a prévia que o serviço manda, e o
+/// toque vira toque emulado no aparelho.
+/// </summary>
 public sealed class AgentScreenSource : IScreenSource, IDisposable
 {
     private readonly AgentClient _agent;
+    private readonly string _key;
 
-    public AgentScreenSource(AgentClient agent)
+    /// <param name="key">Chave do dispositivo (<see cref="OpenWigi.Ipc.DeviceEntry.Key"/>; vazia = a principal).</param>
+    public AgentScreenSource(AgentClient agent, string key = "")
     {
         _agent = agent;
+        _key = key;
         _agent.Changed += OnChanged;
-        _agent.PreviewChanged += OnPixels;
+        _agent.DevicePreviewChanged += OnPixels;
     }
 
     public PixelSize Size => GridGeometry.WigiDash.Screen;
-    public byte[]? Pixels => _agent.Preview;
-    public bool Live => _agent.Status == AgentStatus.Owner;
-    public string Reason => _agent.Reason;
+    public byte[]? Pixels => _agent.PreviewOf(_key);
+    public bool Live => _agent.IsOwnerOf(_key);
+    public string Reason => _agent.ReasonOf(_key);
     public event Action? Changed;
     public event Action? PixelsChanged;
 
-    public Task TouchAsync(TouchContact contact, int x, int y) => _agent.TouchAsync(contact, x, y);
+    public Task TouchAsync(TouchContact contact, int x, int y) => _agent.TouchAsync(_key, contact, x, y);
 
     private void OnChanged() => Changed?.Invoke();
-    private void OnPixels() => PixelsChanged?.Invoke();
+
+    private void OnPixels(string key)
+    {
+        if (key == _key)
+            PixelsChanged?.Invoke();
+    }
 
     public void Dispose()
     {
         _agent.Changed -= OnChanged;
-        _agent.PreviewChanged -= OnPixels;
+        _agent.DevicePreviewChanged -= OnPixels;
     }
 }
 
@@ -70,9 +81,6 @@ public sealed class AgentScreenSource : IScreenSource, IDisposable
 /// </summary>
 public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
 {
-    /// <summary>Id do perfil da janela no monitor (um monitor por enquanto).</summary>
-    public const string MonitorKey = "monitor-1";
-
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(33);
 
     private readonly Lock _gate = new();
@@ -85,13 +93,17 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
     private bool _dirty;
     private bool _hasImage;
 
-    private LocalDevice(DeviceProfile profile)
+    private LocalDevice(string key, DeviceProfile profile)
     {
+        Key = key;
         Profile = profile;
         Size = profile.Screen;
         _pages = Enumerable.Range(0, WigiDashProtocol.PageCount).Select(_ => new byte[Size.Width * Size.Height * 2]).ToArray();
         _poll = new Timer(_ => Poll(), null, PollInterval, PollInterval);
     }
+
+    /// <summary>Chave do dispositivo no seletor do editor e id do perfil (<see cref="ScreenWindow.MonitorKey"/>).</summary>
+    public string Key { get; }
 
     public DeviceProfile Profile { get; }
     public DashboardHost Host { get; private set; } = null!;
@@ -120,18 +132,18 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
     /// Abre o painel do monitor com o perfil dele, do tamanho <paramref name="size"/> (o da janela, em pixels físicos):
     /// o perfil é criado na primeira vez e acompanha a janela quando ela muda de tamanho.
     /// </summary>
-    public static async Task<LocalDevice> StartAsync(DashboardHost primary, PixelSize size, ILoggerFactory loggers,
-        CancellationToken cancellationToken = default)
+    public static async Task<LocalDevice> StartAsync(DashboardHost primary, string key, string name, PixelSize size,
+        ILoggerFactory loggers, CancellationToken cancellationToken = default)
     {
         var store = new ProfileStore(primary.Options.DataDirectory);
         var profiles = store.Load().ToList();
-        if (ProfileStore.Match(profiles, DeviceKind.Monitor, MonitorKey) is not { } profile)
+        if (ProfileStore.Match(profiles, DeviceKind.Monitor, key) is not { } profile)
         {
             profile = new DeviceProfile
             {
-                Name = "Monitor",
+                Name = name,
                 Kind = DeviceKind.Monitor,
-                DeviceId = MonitorKey,
+                DeviceId = key,
                 Width = Math.Max(64, size.Width),
                 Height = Math.Max(40, size.Height),
             };
@@ -147,7 +159,7 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
             profile = resized;
         }
 
-        var device = new LocalDevice(profile);
+        var device = new LocalDevice(key, profile);
         var options = store.OptionsFor(profile, primary.Options with { SharedPlugins = primary.Plugins });
         device.Host = new DashboardHost(options, device, loggers);
         await device.Host.StartAsync(cancellationToken);

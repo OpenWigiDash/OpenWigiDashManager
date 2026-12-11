@@ -39,43 +39,11 @@
     </MudPaper>
 
     <MudPaper Class="pa-4" Outlined="true">
-        <MudText Typo="Typo.overline" Color="Color.Secondary">Janela no monitor</MudText>
-        <MudSwitch T="bool" Value="Monitor.Enabled" ValueChanged="SetMonitorEnabled" Color="Color.Primary">
-            Mostrar a tela do aparelho numa janela no monitor
-        </MudSwitch>
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
-            Uma janela sem borda, presa a um ponto de um monitor, com a mesma tela do aparelho. O clique ou o toque nela
-            vira toque no painel, sem tirar o foco da janela em que você está. Se o monitor for desligado, ela some e volta com ele.
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Outros dispositivos</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            WigiDash a mais, monitores, celulares, outros PCs e as telas que este PC mostra de outros PCs ficam em Conexões.
         </MudText>
-        <MudSelect T="MonitorMode" Label="O que a janela mostra" Value="Monitor.Mode" ValueChanged="SetMonitorMode"
-                   Variant="Variant.Outlined" Dense="true" Disabled="@(!Monitor.Enabled)" Class="mb-1">
-            <MudSelectItem Value="MonitorMode.Mirror">A mesma tela da WigiDash</MudSelectItem>
-            <MudSelectItem Value="MonitorMode.OwnDevice">Um dispositivo próprio, com widgets só dela</MudSelectItem>
-            <MudSelectItem Value="MonitorMode.Remote">A tela de outro PC da rede</MudSelectItem>
-        </MudSelect>
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
-            @MonitorModeHelp
-        </MudText>
-        @if (Monitor.Mode == MonitorMode.Remote)
-        {
-            <MudTextField T="string" Label="Link de pareamento do outro PC" Value="Monitor.RemoteLink" ValueChanged="SetRemoteLink"
-                          Placeholder="http://192.168.0.10:47800/?t=..." Variant="Variant.Outlined" Margin="Margin.Dense"
-                          Disabled="@(!Monitor.Enabled)" Immediate="false" Class="mb-4" />
-        }
-        <MudSelect T="MonitorLayer" Label="Camada" Value="Monitor.Layer" ValueChanged="SetMonitorLayer"
-                   Variant="Variant.Outlined" Dense="true" Disabled="@(!Monitor.Enabled)" Class="mb-2">
-            <MudSelectItem Value="MonitorLayer.Topmost">Sempre por cima das outras janelas</MudSelectItem>
-            <MudSelectItem Value="MonitorLayer.Normal">Como uma janela comum</MudSelectItem>
-            <MudSelectItem Value="MonitorLayer.Bottom">Atrás de todas as janelas</MudSelectItem>
-        </MudSelect>
-        <MudSwitch T="bool" Value="Settings.MonitorWindowEditing" ValueChanged="v => Settings.MonitorWindowEditing = v" Color="Color.Primary"
-                   Disabled="@(!Monitor.Enabled)">
-            Mover e redimensionar a janela
-        </MudSwitch>
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
-            @(Monitor.Placement is { } placement ? $"Fica no monitor {placement.MonitorName}." : "Ainda não foi posta em nenhum monitor.")
-            No modo de mover, o clique na janela arrasta em vez de tocar; termine em "Concluir", na própria janela.
-        </MudText>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="/conexoes" StartIcon="@Icons.Material.Filled.Devices">Abrir Conexões</MudButton>
     </MudPaper>
 
     <MudPaper Class="pa-4" Outlined="true">
@@ -194,26 +162,6 @@
 @code {
     // Antes do serviço informar o brilho real, o cursor fica no padrão de fábrica do WigiDash.
     private int Brightness => Agent.Brightness ?? 50;
-
-    private MonitorWindowOptions Monitor => Settings.MonitorWindow;
-
-    private void SetMonitorEnabled(bool enabled) => Settings.MonitorWindow = Monitor with { Enabled = enabled };
-
-    private void SetMonitorLayer(MonitorLayer layer) => Settings.MonitorWindow = Monitor with { Layer = layer };
-
-    private void SetMonitorMode(MonitorMode mode) => Settings.MonitorWindow = Monitor with { Mode = mode };
-
-    private void SetRemoteLink(string? link) => Settings.MonitorWindow = Monitor with { RemoteLink = string.IsNullOrWhiteSpace(link) ? null : link.Trim() };
-
-    private string MonitorModeHelp => Monitor.Mode switch
-    {
-        MonitorMode.OwnDevice => "A janela ganha páginas e widgets só dela, numa grade do tamanho da janela (edite em Dispositivos ou no " +
-            "seletor do editor). Ela pode ter qualquer formato, como uma faixa larga num monitor pequeno. Mudar o tamanho refaz " +
-            "a grade: widget que não couber sai da página (fica a cópia do layout).",
-        MonitorMode.Remote => "Este PC vira um dispositivo do outro: lá, em Dispositivos, ligue os aparelhos na rede, pareie este PC e " +
-            "copie o link aqui. A grade sai do tamanho desta janela e os widgets rodam lá.",
-        _ => "A janela repete a tela da WigiDash principal.",
-    };
 
     private bool _checking;
     private string? _checkError;
