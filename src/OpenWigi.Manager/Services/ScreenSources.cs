@@ -132,8 +132,9 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
     /// Abre o painel do monitor com o perfil dele, do tamanho <paramref name="size"/> (o da janela, em pixels físicos):
     /// o perfil é criado na primeira vez e acompanha a janela quando ela muda de tamanho.
     /// </summary>
+    /// <param name="columns">Colunas e linhas escolhidas em Conexões; 0 x 0 = as que cabem na janela.</param>
     public static async Task<LocalDevice> StartAsync(DashboardHost primary, string key, string name, PixelSize size,
-        ILoggerFactory loggers, CancellationToken cancellationToken = default)
+        int columns, int rows, ILoggerFactory loggers, CancellationToken cancellationToken = default)
     {
         var store = new ProfileStore(primary.Options.DataDirectory);
         var profiles = store.Load().ToList();
@@ -146,14 +147,16 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
                 DeviceId = key,
                 Width = Math.Max(64, size.Width),
                 Height = Math.Max(40, size.Height),
+                Columns = columns,
+                Rows = rows,
             };
             profiles.Add(profile);
             store.Save(profiles);
         }
-        else if (profile.Width != size.Width || profile.Height != size.Height)
+        else if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != columns || profile.Rows != rows)
         {
-            // A janela mudou de tamanho: a grade sai do tamanho novo.
-            var resized = profile with { Width = Math.Max(64, size.Width), Height = Math.Max(40, size.Height), Columns = 0, Rows = 0 };
+            // A janela mudou de tamanho ou a grade foi escolhida: a automática sai do tamanho novo, a escolhida fica.
+            var resized = profile with { Width = Math.Max(64, size.Width), Height = Math.Max(40, size.Height), Columns = columns, Rows = rows };
             profiles[profiles.IndexOf(profile)] = resized;
             store.Save(profiles);
             profile = resized;

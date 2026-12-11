@@ -348,7 +348,8 @@ public partial class App : System.Windows.Application
 
     // As janelas abertas nos monitores, pelo id da ScreenWindow: a janela, o que ela mostra e a "forma" com que foi
     // aberta (mudou a forma, ela abre de novo).
-    private sealed record OpenScreen(MonitorWindow Window, IScreenSource Source, (ScreenWindowKind Kind, int Width, int Height, string? Target) Shape);
+    private sealed record OpenScreen(MonitorWindow Window, IScreenSource Source,
+        (ScreenWindowKind Kind, int Width, int Height, string? Target, int Columns, int Rows) Shape);
 
     private readonly Dictionary<Guid, OpenScreen> _screens = [];
     private bool _updatingMonitor;
@@ -411,9 +412,12 @@ public partial class App : System.Windows.Application
     {
         // Monitor próprio e tela de outro PC: a grade sai do tamanho da janela. Mudou o tamanho (ou o alvo), abre de novo.
         var size = window.Placement is { } placed ? new PixelSize(placed.Width, placed.Height) : GridGeometry.WigiDash.Screen;
-        var shape = window.Kind == ScreenWindowKind.Mirror
-            ? (window.Kind, 0, 0, window.Target ?? string.Empty)
-            : (window.Kind, size.Width, size.Height, window.Kind == ScreenWindowKind.Remote ? window.Target : null);
+        var shape = window.Kind switch
+        {
+            ScreenWindowKind.Mirror => (window.Kind, 0, 0, window.Target ?? string.Empty, 0, 0),
+            ScreenWindowKind.Monitor => (window.Kind, size.Width, size.Height, (string?)null, window.Columns, window.Rows),
+            _ => (window.Kind, size.Width, size.Height, window.Target, 0, 0),
+        };
         if (_screens.TryGetValue(window.Id, out var open) && open.Shape != shape)
         {
             await CloseScreenAsync(window.Id);
@@ -436,7 +440,7 @@ public partial class App : System.Windows.Application
                     break;
                 case ScreenWindowKind.Monitor:
                     var local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(), window.MonitorKey,
-                        window.Name, size, loggers);
+                        window.Name, size, window.Columns, window.Rows, loggers);
                     agent.RegisterLocal(local.Key, window.Name, local.Profile.Name, local.Host);
                     source = local;
                     break;

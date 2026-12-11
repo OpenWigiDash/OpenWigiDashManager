@@ -109,6 +109,9 @@ WigiDash, que continua usando o `layout.json` e a pasta `instances` da raiz. Os 
 - WigiDash: sempre a grade 10x8 em 1016x592.
 - Monitor e celular: a grade sai da tela (`Width` x `Height`). Sem `Columns` e `Rows`, entram as células que cabem
   com o tamanho das da WigiDash (1280x400 dá 12x5).
+- Monitores, celulares e outros PCs podem ter a grade escolhida em Conexões (**Grade**: automática ou colunas x
+  linhas). A escolhida fica quando a tela muda de tamanho ou o celular gira; as células esticam. Ela fica na
+  `ScreenWindow` (monitor) ou no `NetworkPairing` (aparelho na rede) e vai para o perfil quando o painel abre.
 - Um dispositivo pega o perfil com o id dele (`DeviceId`); sem um, o primeiro perfil do mesmo tipo sem id que
   ninguém pegou (`ProfileStore.Match`).
 

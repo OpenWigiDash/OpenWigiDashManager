@@ -24,7 +24,8 @@ namespace OpenWigi.Manager.Services;
 
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
 /// <param name="Pc">Outro PC (pelo navegador ou pelo manager instalado lá); falso = celular ou tablet. Só muda onde aparece em Conexões.</param>
-public sealed record NetworkPairing(Guid Id, string Name, string Token, bool Pc = false);
+/// <param name="Columns">Colunas da grade escolhidas em Conexões; 0 (com <paramref name="Rows"/>) = as que cabem na tela.</param>
+public sealed record NetworkPairing(Guid Id, string Name, string Token, bool Pc = false, int Columns = 0, int Rows = 0);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -118,6 +119,24 @@ public sealed class NetworkDevices : IAsyncDisposable
         lock (_gate)
         {
             _pairings.RemoveAll(p => p.Id == id);
+            Save();
+            _sessions.Remove(id, out session);
+        }
+        if (session is not null)
+            await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Muda a grade do aparelho (0 x 0 = automática). A conexão dele cai e volta sozinha já com a grade nova.</summary>
+    public async Task SetGridAsync(Guid id, int columns, int rows)
+    {
+        Session? session;
+        lock (_gate)
+        {
+            var index = _pairings.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return;
+            _pairings[index] = _pairings[index] with { Columns = columns, Rows = rows };
             Save();
             _sessions.Remove(id, out session);
         }
@@ -350,14 +369,19 @@ public sealed class NetworkDevices : IAsyncDisposable
             var deviceId = pairing.Id.ToString("D");
             if (ProfileStore.Match(profiles, DeviceKind.Phone, deviceId) is not { } profile)
             {
-                profile = new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height };
+                profile = new DeviceProfile
+                {
+                    Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height,
+                    Columns = pairing.Columns, Rows = pairing.Rows,
+                };
                 profiles.Add(profile);
                 store.Save(profiles);
             }
-            else if (profile.Width != size.Width || profile.Height != size.Height)
+            // A tela de lá mudou (girou, outra janela) ou a grade foi escolhida em Conexões: o perfil acompanha. Grade
+            // automática (0 x 0) sai do tamanho novo; a escolhida fica, com as células esticadas.
+            if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != pairing.Columns || profile.Rows != pairing.Rows)
             {
-                // A tela de lá mudou (girou, outra janela): a grade sai do tamanho novo.
-                var resized = profile with { Width = size.Width, Height = size.Height, Columns = 0, Rows = 0 };
+                var resized = profile with { Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows };
                 profiles[profiles.IndexOf(profile)] = resized;
                 store.Save(profiles);
                 profile = resized;
