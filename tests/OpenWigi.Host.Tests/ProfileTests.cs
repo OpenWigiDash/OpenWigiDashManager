@@ -92,18 +92,100 @@ public sealed class ProfileTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Dispositivo_pega_o_perfil_com_o_id_dele_ou_o_primeiro_livre_do_tipo()
+    public void Dispositivo_pega_so_o_perfil_ligado_ao_id_dele()
     {
         var a = new DeviceProfile { Name = "A", Kind = DeviceKind.WigiDash };
         var b = new DeviceProfile { Name = "B", Kind = DeviceKind.WigiDash, DeviceId = "SERIAL-B" };
-        var c = new DeviceProfile { Name = "C", Kind = DeviceKind.WigiDash };
-        DeviceProfile[] all = [a, b, c, Monitor];
+        DeviceProfile[] all = [a, b, Monitor];
 
-        Assert.Same(b, ProfileStore.Match(all, DeviceKind.WigiDash, "serial-b"));
-        Assert.Same(a, ProfileStore.Match(all, DeviceKind.WigiDash, "SERIAL-X"));
-        Assert.Same(c, ProfileStore.Match(all, DeviceKind.WigiDash, "SERIAL-Y", new HashSet<Guid> { a.Id }));
-        Assert.Null(ProfileStore.Match(all, DeviceKind.WigiDash, "SERIAL-Z", new HashSet<Guid> { a.Id, c.Id }));
-        Assert.Null(ProfileStore.Match(all, DeviceKind.Phone, null));
+        Assert.Same(b, ProfileStore.Match(all, "serial-b"));
+        Assert.Same(Monitor, ProfileStore.Match(all, "janela-1"));
+        Assert.Null(ProfileStore.Match(all, "SERIAL-X")); // perfil solto fica na biblioteca
+        Assert.Null(ProfileStore.Match(all, null));
+    }
+
+    [Fact]
+    public void Principal_fica_com_o_perfil_original_e_ganha_um_novo_se_ele_for_para_outro_dispositivo()
+    {
+        var store = new ProfileStore(Data);
+        var primary = store.ResolvePrimary();
+        Assert.Equal(ProfileStore.DefaultId, primary.Id);
+        Assert.Equal(ProfileStore.PrimaryDeviceId, primary.DeviceId);
+        Assert.Equal(primary, ProfileStore.Match(store.Load(), ProfileStore.PrimaryDeviceId));
+
+        store.Assign(ProfileStore.DefaultId, new ProfileTarget("janela-9", DeviceKind.Monitor, 1280, 400));
+        var other = store.ResolvePrimary();
+        Assert.NotEqual(ProfileStore.DefaultId, other.Id);
+        Assert.Equal(DeviceKind.WigiDash, other.Kind);
+    }
+
+    [Fact]
+    public void Ligar_perfil_solta_o_anterior_e_tira_do_outro_dispositivo_com_a_forma_nova()
+    {
+        var store = new ProfileStore(Data);
+        store.Save([ProfileStore.Default with { DeviceId = ProfileStore.PrimaryDeviceId }, Monitor]);
+        var library = store.Create("Jogos");
+        Assert.Null(library.DeviceId);
+
+        // Biblioteca → monitor: o perfil antigo do monitor fica solto.
+        Assert.Null(store.Assign(library.Id, new ProfileTarget("janela-1", DeviceKind.Monitor, 800, 200, 8, 2)));
+        var profiles = store.Load();
+        var assigned = profiles.Single(p => p.Id == library.Id);
+        Assert.Equal(("janela-1", DeviceKind.Monitor, 800, 200, 8, 2),
+            (assigned.DeviceId, assigned.Kind, assigned.Width, assigned.Height, assigned.Columns, assigned.Rows));
+        Assert.Null(profiles.Single(p => p.Id == Monitor.Id).DeviceId);
+
+        // Do monitor para a principal: sai do monitor e volta à forma da WigiDash.
+        Assert.Equal("janela-1", store.Assign(library.Id, new ProfileTarget(ProfileStore.PrimaryDeviceId, DeviceKind.WigiDash, 999, 999)));
+        assigned = store.Load().Single(p => p.Id == library.Id);
+        Assert.Equal((DeviceKind.WigiDash, 0, 0), (assigned.Kind, assigned.Width, assigned.Columns));
+        Assert.Same(GridGeometry.WigiDash, assigned.CreateGrid());
+        Assert.Null(ProfileStore.Match(store.Load(), "janela-1"));
+    }
+
+    [Fact]
+    public void Duplicar_exportar_e_importar_levam_paginas_e_dados_dos_widgets()
+    {
+        var store = new ProfileStore(Data);
+        var widget = new WidgetPlacement { WidgetId = Guid.NewGuid() };
+        new LayoutStore(Path.Combine(Data, "layout.json")).Save(
+            new DashboardLayout { Pages = [new LayoutPage { Name = "Música", Widgets = [widget] }] });
+        var instance = Path.Combine(Data, "instances", widget.InstanceId.ToString("D"));
+        Directory.CreateDirectory(instance);
+        File.WriteAllText(Path.Combine(instance, "settings.json"), "configurado");
+        store.Save([ProfileStore.Default with { DeviceId = ProfileStore.PrimaryDeviceId }, Monitor]);
+
+        var copy = store.Duplicate(ProfileStore.DefaultId, "WigiDash");
+        Assert.Equal("WigiDash (2)", copy.Name);
+        Assert.Null(copy.DeviceId);
+        var copyData = store.DataDirectoryOf(copy);
+        Assert.Equal("Música", new LayoutStore(Path.Combine(copyData, "layout.json")).Load().Pages[0].Name);
+        Assert.Equal("configurado", File.ReadAllText(Path.Combine(copyData, "instances", widget.InstanceId.ToString("D"), "settings.json")));
+        Assert.False(Directory.Exists(Path.Combine(copyData, "profiles"))); // só os dados do perfil, não a pasta toda
+
+        var zip = Path.Combine(_root, "perfil.zip");
+        store.Export(ProfileStore.DefaultId, zip);
+        Assert.Equal("Música", LayoutArchive.Read(zip).Pages[0].Name); // também restaura como cópia de layout
+        var imported = store.Import(zip);
+        Assert.Equal("WigiDash (3)", imported.Name);
+        Assert.Null(imported.DeviceId);
+        Assert.Equal("configurado", File.ReadAllText(Path.Combine(store.DataDirectoryOf(imported), "instances", widget.InstanceId.ToString("D"), "settings.json")));
+
+        store.Delete(copy.Id);
+        Assert.False(Directory.Exists(copyData));
+        Assert.DoesNotContain(store.Load(), p => p.Id == copy.Id);
+        Assert.Throws<InvalidOperationException>(() => store.Delete(ProfileStore.DefaultId));
+    }
+
+    [Fact]
+    public void Importar_arquivo_que_nao_e_layout_nao_cria_perfil()
+    {
+        var store = new ProfileStore(Data);
+        var bad = Path.Combine(_root, "ruim.json");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(bad, "isto não é json");
+        Assert.Throws<InvalidDataException>(() => store.Import(bad));
+        Assert.Equal([ProfileStore.Default], store.Load());
     }
 
     [Fact]

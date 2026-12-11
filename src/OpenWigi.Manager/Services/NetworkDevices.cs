@@ -55,7 +55,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         _primary = primary;
         _loggers = loggers;
         _logger = loggers.CreateLogger<NetworkDevices>();
-        _path = Path.Combine(primary.Options.DataDirectory, "network-devices.json");
+        _path = Path.Combine(ManagerPaths.Data, "network-devices.json");
         _pairings = Load();
     }
 
@@ -135,26 +135,20 @@ public sealed class NetworkDevices : IAsyncDisposable
         if (name.Length == 0)
             return;
         Session? session;
+        string oldName;
         lock (_gate)
         {
             var index = _pairings.FindIndex(p => p.Id == id);
             if (index < 0)
                 return;
+            oldName = _pairings[index].Name;
             _pairings[index] = _pairings[index] with { Name = name };
             Save();
             _sessions.TryGetValue(id, out session);
         }
-        var store = new ProfileStore(_primary.Options.DataDirectory);
-        var profiles = store.Load().ToList();
-        var deviceId = id.ToString("D");
-        var index2 = profiles.FindIndex(p => p.Kind == DeviceKind.Phone && string.Equals(p.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
-        if (index2 >= 0)
-        {
-            profiles[index2] = profiles[index2] with { Name = name };
-            store.Save(profiles);
-        }
+        ProfileLibrary.FollowDeviceRename(id.ToString("D"), oldName, name);
         if (session?.Host is { } host)
-            _agent.RegisterLocal(session.LocalKey, name, name, host);
+            _agent.RegisterLocal(session.LocalKey, name, session.ProfileName, host);
         Changed?.Invoke();
     }
 
@@ -171,6 +165,17 @@ public sealed class NetworkDevices : IAsyncDisposable
             Save();
             _sessions.Remove(id, out session);
         }
+        if (session is not null)
+            await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>O perfil do aparelho mudou: a conexão dele cai e volta sozinha já com o perfil novo.</summary>
+    public async Task ReloadAsync(Guid id)
+    {
+        Session? session;
+        lock (_gate)
+            _sessions.Remove(id, out session);
         if (session is not null)
             await session.CloseAsync();
         Changed?.Invoke();
@@ -426,38 +431,26 @@ public sealed class NetworkDevices : IAsyncDisposable
 
         public DashboardHost? Host => _host;
 
+        public string ProfileName { get; private set; } = string.Empty;
+
         public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
             CancellationToken cancellationToken)
         {
-            var store = new ProfileStore(owner._primary.Options.DataDirectory);
-            var profiles = store.Load().ToList();
+            var store = ManagerPaths.Profiles;
             var deviceId = pairing.Id.ToString("D");
-            if (ProfileStore.Match(profiles, DeviceKind.Phone, deviceId) is not { } profile)
-            {
-                profile = new DeviceProfile
-                {
-                    Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height,
-                    Columns = pairing.Columns, Rows = pairing.Rows,
-                };
-                profiles.Add(profile);
-                store.Save(profiles);
-            }
-            // A tela de lá mudou (girou, outra janela) ou a grade foi escolhida em Conexões: o perfil acompanha. Grade
-            // automática (0 x 0) sai do tamanho novo; a escolhida fica, com as células esticadas.
-            if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != pairing.Columns || profile.Rows != pairing.Rows
-                || profile.Name != pairing.Name)
-            {
-                var resized = profile with { Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows, Name = pairing.Name };
-                profiles[profiles.IndexOf(profile)] = resized;
-                store.Save(profiles);
-                profile = resized;
-            }
+            // Primeira vez: perfil vazio com o nome do aparelho. Depois acompanha a tela de lá (girou, outra janela) e a
+            // grade escolhida em Conexões: a automática (0 x 0) sai do tamanho novo, a escolhida fica, com as células
+            // esticadas. O nome do perfil é dele.
+            var profile = store.Resolve(deviceId,
+                _ => new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone },
+                p => p with { Kind = DeviceKind.Phone, Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows });
 
             var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen));
             var options = store.OptionsFor(profile, owner._primary.Options with { SharedPlugins = owner._primary.Plugins });
             session._host = new DashboardHost(options, session._buffer, owner._loggers);
             await session._host.StartAsync(cancellationToken);
             await session._host.ActivateAsync(true, cancellationToken);
+            session.ProfileName = profile.Name;
             owner._agent.RegisterLocal(session.Key, pairing.Name, profile.Name, session._host);
             owner._logger.LogInformation("{Name} conectou pela rede ({Size})", pairing.Name, profile.Screen);
             return session;

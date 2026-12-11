@@ -639,7 +639,8 @@ public sealed class HostTests : IAsyncLifetime
         await StartAsync();
         var copy = Assert.Single(store.Backups());
         Assert.Contains(store.Load().Pages, p => p.Name == "Música");
-        Assert.Equal(File.ReadAllText(store.Path), File.ReadAllText(copy));
+        Assert.EndsWith(".zip", copy); // o mesmo formato da cópia manual
+        Assert.Equal(File.ReadAllText(store.Path), LayoutArchive.ReadLayoutText(copy));
     }
 
     [Theory]
@@ -717,8 +718,39 @@ public sealed class HostTests : IAsyncLifetime
 
         var backups = store.Backups();
         Assert.Equal(3, backups.Count);
-        Assert.Contains("\"P4\"", File.ReadAllText(backups[0]));
-        Assert.Contains("\"P2\"", File.ReadAllText(backups[2]));
+        Assert.Contains("\"P4\"", LayoutArchive.ReadLayoutText(backups[0]));
+        Assert.Contains("\"P2\"", LayoutArchive.ReadLayoutText(backups[2]));
+    }
+
+    [Fact]
+    public void Copia_automatica_leva_os_dados_dos_widgets_e_lista_as_antigas_em_json()
+    {
+        var store = new LayoutStore(Path.Combine(Data, "layout.json"));
+        var start = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var widget = new WidgetPlacement { WidgetId = Guid.NewGuid() };
+        store.Save(new DashboardLayout { Pages = [new LayoutPage { Name = "P", Widgets = [widget] }] });
+        var folder = Path.Combine(Data, "instances", widget.InstanceId.ToString("D"));
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "settings.json"), "um");
+
+        var first = store.Backup(start);
+        Assert.NotNull(first);
+        Assert.Null(store.Backup(start.AddMinutes(1))); // nada mudou
+
+        // Só a configuração do widget mudou: é outra cópia.
+        File.WriteAllText(Path.Combine(folder, "settings.json"), "dois");
+        var second = store.Backup(start.AddMinutes(2));
+        Assert.NotNull(second);
+
+        // A primeira traz a configuração de quando foi feita.
+        var restored = Path.Combine(Data, "restaurado");
+        LayoutArchive.ExtractInstances(first!, restored, [widget.InstanceId]);
+        Assert.Equal("um", File.ReadAllText(Path.Combine(restored, widget.InstanceId.ToString("D"), "settings.json")));
+
+        // Cópia antiga, só com o layout.json, continua na lista (pela data no nome).
+        File.WriteAllText(Path.Combine(store.BackupDirectory, "layout-20261101-090000.json"), File.ReadAllText(store.Path));
+        var backups = store.Backups();
+        Assert.Equal(new[] { second!, first!, Path.Combine(store.BackupDirectory, "layout-20261101-090000.json") }, backups);
     }
 
     [Fact]
@@ -937,7 +969,7 @@ public sealed class HostTests : IAsyncLifetime
         var saved = new LayoutStore(Path.Combine(Data, "layout.json")).Load();
         Assert.Equal(2, saved.Pages.Count);
         // O layout de antes (sem o widget e com uma página) virou cópia automática.
-        var before = LayoutStore.Parse(File.ReadAllText(host.LayoutBackups()[0]));
+        var before = LayoutArchive.Read(host.LayoutBackups()[0]);
         Assert.Single(before.Pages);
         Assert.DoesNotContain(before.AllPlacements, w => w.InstanceId == widget.InstanceId);
     }

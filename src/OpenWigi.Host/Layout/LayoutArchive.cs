@@ -16,27 +16,33 @@ public static class LayoutArchive
     private const string LayoutEntry = "layout.json";
     private const string InstancesPrefix = "instances/";
     private const string FilesIndex = "files.json";
+    private const string FingerprintEntry = "backup.sha256";
 
     /// <summary>Nome sugerido para a cópia: <c>OpenWigiDash-layout-AAAAMMDD-HHMM.zip</c>.</summary>
     public static string SuggestedFileName(DateTimeOffset now) => $"OpenWigiDash-layout-{now.LocalDateTime:yyyyMMdd-HHmm}{Extension}";
 
     /// <summary>Grava a cópia em <paramref name="destination"/> (escreve ao lado e troca, como o layout).</summary>
-    public static void Export(string destination, DashboardLayout layout, string instancesRoot)
+    public static void Export(string destination, DashboardLayout layout, string instancesRoot) =>
+        Export(destination, LayoutStore.Serialize(layout), layout.AllPlacements.Select(p => p.InstanceId).Distinct().ToList(), instancesRoot);
+
+    /// <summary>
+    /// Grava a cópia de um <c>layout.json</c> já em texto, com as pastas das instâncias <paramref name="instanceIds"/>.
+    /// <paramref name="fingerprint"/> (de <see cref="Fingerprint"/>) vai junto, para a cópia automática saber se mudou algo.
+    /// </summary>
+    public static void Export(string destination, string layoutJson, IReadOnlyCollection<Guid> instanceIds, string instancesRoot,
+        string? fingerprint = null)
     {
         var temp = destination + ".tmp";
         using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
         {
-            WriteText(zip, LayoutEntry, LayoutStore.Serialize(layout));
-            foreach (var id in layout.AllPlacements.Select(p => p.InstanceId).Distinct())
+            WriteText(zip, LayoutEntry, layoutJson);
+            if (fingerprint is not null)
+                WriteText(zip, FingerprintEntry, fingerprint);
+            foreach (var id in instanceIds)
             {
-                var folder = Path.Combine(instancesRoot, id.ToString("D"));
-                if (!Directory.Exists(folder))
-                    continue;
-                foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+                foreach (var (file, relative) in InstanceFiles(instancesRoot, id))
                 {
-                    var relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
-                    if (relative.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                        continue;
+                    var folder = Path.Combine(instancesRoot, id.ToString("D"));
                     var name = $"{InstancesPrefix}{id:D}/{relative}";
                     // O índice dos arquivos guarda caminhos absolutos; na cópia vão relativos à pasta da instância.
                     if (relative == FilesIndex)
@@ -47,6 +53,92 @@ public static class LayoutArchive
             }
         }
         File.Move(temp, destination, overwrite: true);
+    }
+
+    /// <summary>
+    /// Resumo (SHA-256) do layout e dos arquivos das instâncias dele: igual = nada mudou desde a última cópia automática.
+    /// </summary>
+    public static string Fingerprint(string layoutJson, IEnumerable<Guid> instanceIds, string instancesRoot)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        hash.AppendData(System.Text.Encoding.UTF8.GetBytes(layoutJson));
+        foreach (var id in instanceIds.OrderBy(i => i))
+            foreach (var (file, relative) in InstanceFiles(instancesRoot, id).OrderBy(f => f.Relative, StringComparer.Ordinal))
+            {
+                hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"\n{id:D}/{relative}\n"));
+                try
+                {
+                    hash.AppendData(File.ReadAllBytes(file));
+                }
+                catch (IOException)
+                {
+                    // Arquivo preso por um widget: entra só o nome.
+                }
+            }
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    /// <summary>O resumo gravado numa cópia automática; null num <c>layout.json</c> solto (cópia antiga) ou numa cópia manual.</summary>
+    public static string? FingerprintOf(string path)
+    {
+        try
+        {
+            if (!IsArchive(path))
+                return null;
+            using var zip = ZipFile.OpenRead(path);
+            if (zip.GetEntry(FingerprintEntry) is not { } entry)
+                return null;
+            using var reader = new StreamReader(entry.Open());
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>O <c>layout.json</c> de uma cópia, em texto (de um .zip ou de um .json solto).</summary>
+    public static string ReadLayoutText(string path)
+    {
+        if (!IsArchive(path))
+            return File.ReadAllText(path);
+        using var zip = OpenArchive(path);
+        var entry = zip.GetEntry(LayoutEntry) ?? throw new InvalidDataException("O .zip não é uma cópia de layout do OpenWigiDash (falta o layout.json).");
+        using var reader = new StreamReader(entry.Open());
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>Lê um arquivo de texto extra de dentro da cópia (ex.: <c>profile.json</c>). null = não tem.</summary>
+    public static string? ReadEntryText(string path, string entryName)
+    {
+        if (!IsArchive(path))
+            return null;
+        using var zip = OpenArchive(path);
+        if (zip.GetEntry(entryName) is not { } entry)
+            return null;
+        using var reader = new StreamReader(entry.Open());
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>Acrescenta um arquivo de texto à cópia já gravada (ex.: o <c>profile.json</c> de um perfil exportado).</summary>
+    public static void AddEntryText(string path, string entryName, string text)
+    {
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Update);
+        zip.GetEntry(entryName)?.Delete();
+        WriteText(zip, entryName, text);
+    }
+
+    private static IEnumerable<(string File, string Relative)> InstanceFiles(string instancesRoot, Guid id)
+    {
+        var folder = Path.Combine(instancesRoot, id.ToString("D"));
+        if (!Directory.Exists(folder))
+            yield break;
+        foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
+            if (!relative.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                yield return (file, relative);
+        }
     }
 
     /// <summary>

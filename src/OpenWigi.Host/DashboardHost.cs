@@ -156,12 +156,15 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
 
     private int _currentPage;
 
-    /// <summary>Cópia do layout antes de abrir, para voltar a ele se for sobrescrito. Falhar aqui não impede de abrir.</summary>
+    /// <summary>
+    /// Cópia automática antes de abrir e antes de restaurar: o mesmo .zip da cópia manual (layout e dados dos widgets),
+    /// para voltar a ele se for sobrescrito. Falhar aqui não impede de abrir.
+    /// </summary>
     private void BackupLayout()
     {
         try
         {
-            if (_store.Backup(_time.GetLocalNow()) is { } copy)
+            if (_store.Backup(_time.GetLocalNow(), instancesRoot: InstancesDirectory) is { } copy)
                 _logger.LogInformation("Cópia do layout em {Path}", copy);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
