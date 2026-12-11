@@ -21,6 +21,8 @@
     <!-- Logo da tela de abertura da janela (MainWindow.xaml). -->
     <Resource Include="..\..\assets\branding\png\openwigidash-512.png" Link="Assets\openwigidash-512.png" />
     <EmbeddedResource Include="..\..\assets\branding\tray\*.ico" LogicalName="OpenWigi.Manager.Tray.%(Filename)%(Extension)" />
+    <!-- Ícones da página dos aparelhos na rede (favicon, atalho na tela inicial do celular). -->
+    <EmbeddedResource Include="..\..\assets\branding\openwigidash.ico;..\..\assets\branding\openwigidash.svg;..\..\assets\branding\png\openwigidash-256.png" LogicalName="OpenWigi.Manager.Web.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -122,7 +122,8 @@ public partial class App : System.Windows.Application
             () => Dispatcher.BeginInvoke(new Action(ShowPreviewWindow));
         _services.GetRequiredService<PluginStore>().RestartRequested +=
             () => Dispatcher.BeginInvoke(new Action(RestartApp));
-        _tray = new TrayIcon(agent, a => Dispatcher.BeginInvoke(a), ShowMainWindow, ShowPreviewWindow, ExitApp);
+        _tray = new TrayIcon(agent, a => Dispatcher.BeginInvoke(a), ShowMainWindow, ShowPreviewWindow, ExitApp, TrayDisplays,
+            route => ShowMainWindow(route));
         settings.ScreenWindowsChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMonitorWindow));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         UpdateMonitorWindow();
@@ -384,6 +385,16 @@ public partial class App : System.Windows.Application
         }
     }
 
+    // As telas de outros PCs abertas, para a cor e o menu da bandeja. Na thread da UI.
+    private IReadOnlyList<TrayDisplay> TrayDisplays()
+    {
+        var settings = _services!.GetRequiredService<ManagerSettings>();
+        return _screens
+            .Where(s => s.Value.Source is RemoteScreenSource)
+            .Select(s => new TrayDisplay(settings.ScreenWindowOf(s.Key)?.Name ?? "Outro PC", s.Value.Source.Live, s.Value.Source.Reason))
+            .ToList();
+    }
+
     private async Task UpdateScreensAsync()
     {
         var settings = _services!.GetRequiredService<ManagerSettings>();
@@ -406,6 +417,7 @@ public partial class App : System.Windows.Application
                     .LogError(ex, "Falha ao abrir a janela {Name} no monitor", window.Name);
             }
         }
+        _tray?.Refresh();
     }
 
     private async Task UpdateScreenAsync(ManagerSettings settings, ScreenWindow window)
@@ -436,6 +448,7 @@ public partial class App : System.Windows.Application
                     // Sem link (ou link que não dá para usar): a janela fica fechada até ele aparecer em Conexões.
                     if (RemoteScreenSource.Create(window.Target, size, loggers) is not { } remote)
                         return;
+                    remote.Changed += () => Dispatcher.BeginInvoke(new Action(() => _tray?.Refresh()));
                     source = remote;
                     break;
                 case ScreenWindowKind.Monitor:
