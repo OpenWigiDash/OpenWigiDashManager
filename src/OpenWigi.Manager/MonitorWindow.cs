@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using OpenWigi.Device.Protocol;
 using OpenWigi.Manager.Services;
 
@@ -130,12 +131,12 @@ public sealed class MonitorWindow : Window
 
         // Botão direito: os ajustes desta janela sem abrir o manager. O clique direito nunca vira toque.
         var menu = new ContextMenu();
-        menu.Items.Add(new MenuItem { Header = name, IsEnabled = false, FontWeight = FontWeights.SemiBold });
+        menu.Items.Add(new MenuItem { Header = name, IsEnabled = false, FontWeight = FontWeights.SemiBold, Icon = Glyph("\uE7F4") });
         menu.Items.Add(new Separator());
-        var move = new MenuItem { Header = "Mover e ajustar" };
+        var move = new MenuItem { Header = "Mover e ajustar", Icon = Glyph("\uE7C2") };
         move.Click += (_, _) => _settings.EditingScreenWindow = _editing ? null : _id;
         menu.Items.Add(move);
-        var layer = new MenuItem { Header = "Camada" };
+        var layer = new MenuItem { Header = "Camada", Icon = Glyph("\uE81E") };
         _layerItems =
         [
             LayerItem("Sempre por cima", MonitorLayer.Topmost),
@@ -148,21 +149,28 @@ public sealed class MonitorWindow : Window
         menu.Items.Add(new Separator());
         if (editWidgets is not null)
         {
-            var edit = new MenuItem { Header = "Editar widgets" };
+            var edit = new MenuItem { Header = "Editar widgets", Icon = Glyph("\uE70F") };
             edit.Click += (_, _) => editWidgets();
             menu.Items.Add(edit);
         }
-        var connections = new MenuItem { Header = "Abrir Conexões" };
+        var connections = new MenuItem { Header = "Abrir Conexões", Icon = Glyph("\uE703") };
         connections.Click += (_, _) => openRoute("/conexoes");
         menu.Items.Add(connections);
         menu.Items.Add(new Separator());
-        var close = new MenuItem { Header = "Fechar esta janela" };
+        var close = new MenuItem { Header = "Fechar esta janela", Icon = Glyph("\uE8BB") };
         close.Click += (_, _) =>
         {
             if (_settings.ScreenWindowOf(_id) is { } window)
                 _settings.SaveScreenWindow(window with { Enabled = false });
         };
         menu.Items.Add(close);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem
+        {
+            Header = "Ctrl + arrastar: mover · Ctrl + roda do mouse: tamanho",
+            IsEnabled = false,
+            Icon = Glyph("\uE946"),
+        });
         menu.Opened += (_, _) =>
         {
             move.Header = _editing ? "Concluir mover e ajustar" : "Mover e ajustar";
@@ -170,6 +178,16 @@ public sealed class MonitorWindow : Window
                 item.IsChecked = (MonitorLayer)item.Tag == _layer;
         };
         root.ContextMenu = menu;
+
+        // Ctrl + roda do mouse: muda o tamanho em volta do centro. O lugar só é gravado quando a roda para, porque
+        // gravar refaz a grade de um dispositivo virtual.
+        _saveSize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _saveSize.Tick += (_, _) =>
+        {
+            _saveSize.Stop();
+            SavePlacement();
+        };
+        root.MouseWheel += OnWheel;
 
         _source.PixelsChanged += OnPreview;
         _source.Changed += OnStatus;
@@ -180,6 +198,39 @@ public sealed class MonitorWindow : Window
         };
         OnPreview();
         OnStatus();
+    }
+
+    private readonly DispatcherTimer _saveSize;
+
+    // Ícone do menu na fonte de ícones do Windows 11 (com a do Windows 10 no lugar quando ela não existe).
+    private static TextBlock Glyph(string glyph) => new()
+    {
+        Text = glyph,
+        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+        FontSize = 14,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    // A janela não pega o foco (WS_EX_NOACTIVATE), então o estado do teclado vem direto do Windows, não do WPF.
+    private static bool CtrlDown() => (GetAsyncKeyState(VkControl) & 0x8000) != 0;
+
+    private void OnWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!_editing && !CtrlDown())
+            return;
+        e.Handled = true;
+        if (_hwnd == IntPtr.Zero || !GetWindowRect(_hwnd, out var rect))
+            return;
+        var factor = e.Delta > 0 ? 1.05 : 1 / 1.05;
+        var width = Math.Max(64, (int)Math.Round(rect.Width * factor));
+        // O espelho guarda a proporção da WigiDash; os outros só crescem por igual.
+        var height = _source is AgentScreenSource ? (int)Math.Round(width / Ratio) : Math.Max(40, (int)Math.Round(rect.Height * factor));
+        var x = rect.Left + (rect.Width - width) / 2;
+        var y = rect.Top + (rect.Height - height) / 2;
+        SetWindowPos(_hwnd, IntPtr.Zero, x, y, width, height, SwpNoZOrder | SwpNoActivate);
+        _saveSize.Stop();
+        _saveSize.Start();
     }
 
     private MenuItem LayerItem(string header, MonitorLayer layer)
@@ -288,7 +339,8 @@ public sealed class MonitorWindow : Window
 
     private void OnPress(object sender, MouseButtonEventArgs e)
     {
-        if (_editing)
+        // No modo de edição, ou com o Ctrl apertado, o clique arrasta a janela em vez de tocar.
+        if (_editing || CtrlDown())
         {
             // DragMove entra no laço de mover do Windows, que termina com WM_EXITSIZEMOVE (onde o lugar é gravado).
             DragMove();
@@ -410,6 +462,11 @@ public sealed class MonitorWindow : Window
         public int X, Y, Cx, Cy;
         public uint Flags;
     }
+
+    private const int VkControl = 0x11;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr hwnd, int index);
