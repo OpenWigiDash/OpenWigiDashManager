@@ -56,7 +56,37 @@ public sealed class AgentClient : IAsyncDisposable
     public DashboardHost Primary { get; private set; } = null!;
 
     /// <summary>O painel que o editor mostra: o do dispositivo escolhido em <see cref="SelectEditing"/>, ou o principal.</summary>
-    public DashboardHost Dashboard => _extras.TryGetValue(EditingKey, out var extra) ? extra.Host : Primary;
+    public DashboardHost Dashboard => _extras.TryGetValue(EditingKey, out var extra) ? extra.Host
+        : LocalOf(EditingKey) is { } local ? local.Host
+        : Primary;
+
+    // Dispositivos que existem só no manager (a janela no monitor como tela própria), pela chave.
+    private readonly Dictionary<string, LocalView> _locals = [];
+
+    private sealed record LocalView(string Name, string ProfileName, DashboardHost Host);
+
+    private LocalView? LocalOf(string key)
+    {
+        lock (_locals)
+            return _locals.GetValueOrDefault(key);
+    }
+
+    /// <summary>Põe um dispositivo do próprio manager na lista e no seletor do editor.</summary>
+    public void RegisterLocal(string key, string name, string profileName, DashboardHost host)
+    {
+        lock (_locals)
+            _locals[key] = new LocalView(name, profileName, host);
+        Changed?.Invoke();
+    }
+
+    public void UnregisterLocal(string key)
+    {
+        lock (_locals)
+            _locals.Remove(key);
+        if (EditingKey == key)
+            EditingKey = string.Empty;
+        Changed?.Invoke();
+    }
 
     public void Attach(DashboardHost dashboard) => Primary = dashboard;
 
@@ -66,7 +96,7 @@ public sealed class AgentClient : IAsyncDisposable
     /// <summary>Escolhe o dispositivo do editor. Chave que não tem painel volta ao principal.</summary>
     public void SelectEditing(string key)
     {
-        EditingKey = _extras.ContainsKey(key) ? key : string.Empty;
+        EditingKey = _extras.ContainsKey(key) || LocalOf(key) is not null ? key : string.Empty;
         Changed?.Invoke();
     }
 
@@ -78,7 +108,8 @@ public sealed class AgentClient : IAsyncDisposable
     private sealed record ExtraDashboard(DeviceEntry Entry, DeviceProfile Profile, DashboardHost Host);
 
     /// <summary>Um dispositivo como a UI mostra: o que o serviço diz e o perfil que o manager deu a ele.</summary>
-    public sealed record DeviceView(DeviceEntry Entry, string Name, string? ProfileName, bool IsOwner, bool HasDashboard);
+    public sealed record DeviceView(DeviceEntry Entry, string Name, string? ProfileName, bool IsOwner, bool HasDashboard,
+        bool Local = false);
 
     /// <summary>Os dispositivos, o principal primeiro, para a página Dispositivos e o seletor do editor.</summary>
     public IReadOnlyList<DeviceView> DeviceViews
@@ -102,6 +133,13 @@ public sealed class AgentClient : IAsyncDisposable
                     views.Add(new DeviceView(entry, name, extra?.Profile.Name, state.IsOwner, extra is not null));
                 }
             }
+            lock (_locals)
+                foreach (var (key, local) in _locals)
+                {
+                    var screen = local.Host.Grid.Screen;
+                    views.Add(new DeviceView(new DeviceEntry(key, IpcDeviceKind.Virtual, Guid.Empty, true, screen.Width, screen.Height),
+                        local.Name, local.ProfileName, true, true, Local: true));
+                }
             return views;
         }
     }
@@ -335,7 +373,7 @@ public sealed class AgentClient : IAsyncDisposable
             }
             foreach (var key in _extraState.Keys.Where(k => !Devices.Any(d => d.Key == k)).ToList())
                 _extraState.Remove(key);
-            if (!_extras.ContainsKey(EditingKey))
+            if (!_extras.ContainsKey(EditingKey) && LocalOf(EditingKey) is null)
                 EditingKey = string.Empty;
 
             foreach (var entry in wanted.Values.Where(e => !_extras.ContainsKey(e.Key)))

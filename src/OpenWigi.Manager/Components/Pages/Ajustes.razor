@@ -47,6 +47,14 @@
             Uma janela sem borda, presa a um ponto de um monitor, com a mesma tela do aparelho. O clique ou o toque nela
             vira toque no painel, sem tirar o foco da janela em que você está. Se o monitor for desligado, ela some e volta com ele.
         </MudText>
+        <MudSwitch T="bool" Value="Monitor.OwnDevice" ValueChanged="SetMonitorOwnDevice" Color="Color.Primary" Disabled="@(!Monitor.Enabled)">
+            Usar a janela como um dispositivo próprio
+        </MudSwitch>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
+            Em vez de repetir a WigiDash, a janela ganha páginas e widgets só dela, numa grade do tamanho da janela
+            (edite em Dispositivos ou no seletor do editor). A janela pode ter qualquer formato, como uma faixa larga num
+            monitor pequeno. Mudar o tamanho refaz a grade: widget que não couber sai da página (fica a cópia do layout).
+        </MudText>
         <MudSelect T="MonitorLayer" Label="Camada" Value="Monitor.Layer" ValueChanged="SetMonitorLayer"
                    Variant="Variant.Outlined" Dense="true" Disabled="@(!Monitor.Enabled)" Class="mb-2">
             <MudSelectItem Value="MonitorLayer.Topmost">Sempre por cima das outras janelas</MudSelectItem>
@@ -185,6 +193,8 @@
     private void SetMonitorEnabled(bool enabled) => Settings.MonitorWindow = Monitor with { Enabled = enabled };
 
     private void SetMonitorLayer(MonitorLayer layer) => Settings.MonitorWindow = Monitor with { Layer = layer };
+
+    private void SetMonitorOwnDevice(bool own) => Settings.MonitorWindow = Monitor with { OwnDevice = own };
 
     private bool _checking;
     private string? _checkError;
