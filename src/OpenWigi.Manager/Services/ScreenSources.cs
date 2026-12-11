@@ -153,10 +153,11 @@ public sealed class LocalDevice : IScreenSource, IDisplaySink, IAsyncDisposable
             profiles.Add(profile);
             store.Save(profiles);
         }
-        else if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != columns || profile.Rows != rows)
+        else if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != columns || profile.Rows != rows
+                 || profile.Name != name)
         {
             // A janela mudou de tamanho ou a grade foi escolhida: a automática sai do tamanho novo, a escolhida fica.
-            var resized = profile with { Width = Math.Max(64, size.Width), Height = Math.Max(40, size.Height), Columns = columns, Rows = rows };
+            var resized = profile with { Width = Math.Max(64, size.Width), Height = Math.Max(40, size.Height), Columns = columns, Rows = rows, Name = name };
             profiles[profiles.IndexOf(profile)] = resized;
             store.Save(profiles);
             profile = resized;

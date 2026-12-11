@@ -65,7 +65,8 @@ Tudo o que liga este PC a outras telas fica numa página só, **Conexões** (`Co
 duas partes:
 
 - **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais, Monitores deste PC,
-  e Outros PCs e celulares na rede. Cada linha abre o editor no perfil do dispositivo (**Editar widgets**).
+  e Dispositivos na rede (qualquer aparelho com navegador). Cada linha abre o editor no perfil do dispositivo
+  (**Editar widgets**) e tem um lápis para renomear. Os formulários de adicionar só abrem no botão.
 - **Este PC exibe** (outro PC desenha, este só mostra): as telas de outros PCs, cada uma numa janela.
 
 Os dois papéis valem ao mesmo tempo. As janelas ficam em `manager.json` como uma lista de `ScreenWindow` (id, tipo,
@@ -84,7 +85,7 @@ O que ela mostra vem do tipo (`ScreenWindowKind`):
   toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Mudar o tamanho refaz a grade (widget que não
   couber sai; a cópia do layout fica em `backups`). Pode haver vários monitores.
 - **Tela de outro PC** (`Remote`): este PC vira um dispositivo pareado do outro. O alvo é o link de pareamento de lá
-  (Conexões > Outros PCs > Mostrar link). A `RemoteScreenSource` abre o mesmo WebSocket da página do navegador, com
+  (Conexões > Dispositivos na rede > Mostrar QR e link). A `RemoteScreenSource` abre o mesmo WebSocket da página do navegador, com
   a tela do tamanho da janela; os widgets rodam no outro PC, e daqui só sai o toque. Cai e volta sozinha.
 
 Em comum:
@@ -130,7 +131,7 @@ todos, abre o editor no perfil de cada um e liga até quatro WigiDash virtuais a
 ## Celular e outro PC na rede
 
 Com **Deixar celulares e outros PCs da rede serem dispositivos** (página Conexões), o manager abre um servidor
-na porta 47800 (`NetworkDevices`). **Parear PC** ou **Parear celular** cria um código e mostra o QR com o link
+na porta 47800 (`NetworkDevices`). **Parear dispositivo** cria um código e mostra o QR com o link
 `http://<ip-do-pc>:47800/?t=<código>`. A página que abre é só HTML e JavaScript: um canvas do tamanho da tela de lá e
 um WebSocket (`/ws?t=&w=&h=`).
 

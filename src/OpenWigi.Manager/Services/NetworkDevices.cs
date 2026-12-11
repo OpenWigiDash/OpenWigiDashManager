@@ -23,9 +23,8 @@ using OpenWigi.Sdk;
 namespace OpenWigi.Manager.Services;
 
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
-/// <param name="Pc">Outro PC (pelo navegador ou pelo manager instalado lá); falso = celular ou tablet. Só muda onde aparece em Conexões.</param>
 /// <param name="Columns">Colunas da grade escolhidas em Conexões; 0 (com <paramref name="Rows"/>) = as que cabem na tela.</param>
-public sealed record NetworkPairing(Guid Id, string Name, string Token, bool Pc = false, int Columns = 0, int Rows = 0);
+public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -98,11 +97,10 @@ public sealed class NetworkDevices : IAsyncDisposable
     /// <summary>O link que o aparelho abre (no QR), num endereço deste PC.</summary>
     public string LinkFor(NetworkPairing pairing, string address) => $"http://{address}:{Port}/?t={Uri.EscapeDataString(pairing.Token)}";
 
-    public NetworkPairing Pair(string name, bool pc = false)
+    public NetworkPairing Pair(string name)
     {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
-        var fallback = pc ? "Outro PC" : "Celular";
-        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? fallback : name.Trim(), token, pc);
+        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? "Dispositivo na rede" : name.Trim(), token);
         lock (_gate)
         {
             _pairings.Add(pairing);
@@ -124,6 +122,39 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
         if (session is not null)
             await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Renomeia o aparelho: o pareamento, o perfil dele (seletor do editor) e, se estiver conectado, a lista de
+    /// dispositivos na hora. O título da aba no navegador muda na próxima vez que a página abrir.
+    /// </summary>
+    public void Rename(Guid id, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return;
+        Session? session;
+        lock (_gate)
+        {
+            var index = _pairings.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return;
+            _pairings[index] = _pairings[index] with { Name = name };
+            Save();
+            _sessions.TryGetValue(id, out session);
+        }
+        var store = new ProfileStore(_primary.Options.DataDirectory);
+        var profiles = store.Load().ToList();
+        var deviceId = id.ToString("D");
+        var index2 = profiles.FindIndex(p => p.Kind == DeviceKind.Phone && string.Equals(p.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+        if (index2 >= 0)
+        {
+            profiles[index2] = profiles[index2] with { Name = name };
+            store.Save(profiles);
+        }
+        if (session?.Host is { } host)
+            _agent.RegisterLocal(session.LocalKey, name, name, host);
         Changed?.Invoke();
     }
 
@@ -391,6 +422,10 @@ public sealed class NetworkDevices : IAsyncDisposable
 
         private string Key => $"net-{_pairing.Id:N}";
 
+        public string LocalKey => Key;
+
+        public DashboardHost? Host => _host;
+
         public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
             CancellationToken cancellationToken)
         {
@@ -409,9 +444,10 @@ public sealed class NetworkDevices : IAsyncDisposable
             }
             // A tela de lá mudou (girou, outra janela) ou a grade foi escolhida em Conexões: o perfil acompanha. Grade
             // automática (0 x 0) sai do tamanho novo; a escolhida fica, com as células esticadas.
-            if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != pairing.Columns || profile.Rows != pairing.Rows)
+            if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != pairing.Columns || profile.Rows != pairing.Rows
+                || profile.Name != pairing.Name)
             {
-                var resized = profile with { Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows };
+                var resized = profile with { Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows, Name = pairing.Name };
                 profiles[profiles.IndexOf(profile)] = resized;
                 store.Save(profiles);
                 profile = resized;
