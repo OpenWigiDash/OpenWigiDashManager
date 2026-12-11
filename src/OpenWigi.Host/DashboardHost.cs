@@ -33,6 +33,12 @@ public sealed record DashboardOptions
 
     /// <summary>Grade e tamanho da tela do dispositivo. Padrão: a WigiDash (10x8 em 1016x592).</summary>
     public GridGeometry Grid { get; init; } = GridGeometry.WigiDash;
+
+    /// <summary>
+    /// Plugins já carregados e divididos com outros painéis (um por dispositivo). null = este painel carrega os seus de
+    /// <see cref="PluginsDirectory"/> e os descarrega no fim; com valor, <see cref="PluginsDirectory"/> não é lido.
+    /// </summary>
+    public SharedPlugins? SharedPlugins { get; init; }
 }
 
 /// <summary>
@@ -68,8 +74,8 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
         _logger = loggerFactory.CreateLogger<DashboardHost>();
         _time = time ?? TimeProvider.System;
         _compositor = new Compositor(sink, options.Grid.Screen);
-        _catalog = new PluginCatalog(loggerFactory);
-        _store = new LayoutStore(Path.Combine(options.DataDirectory, "layout.json"));
+        _catalog = options.SharedPlugins?.Catalog ?? new PluginCatalog(loggerFactory);
+        _store = new LayoutStore(Path.Combine(options.DataDirectory, "layout.json"), options.Grid);
         _known = new KnownWidgets(Path.Combine(options.DataDirectory, "known-widgets.json"));
     }
 
@@ -187,7 +193,7 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     public async Task RestoreLayoutAsync(string path, CancellationToken cancellationToken = default)
     {
         // Lê antes de mexer em qualquer coisa: arquivo ruim não derruba o layout atual.
-        var restored = LayoutArchive.Read(path);
+        var restored = LayoutArchive.Read(path, Grid);
 
         await _state.WaitAsync(cancellationToken);
         try
@@ -237,10 +243,13 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     /// <summary>Carrega plugins e layout, cria as instâncias. Ainda não desenha: isso vem com <see cref="ActivateAsync"/>.</summary>
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        string[] roots = _options.BundledPluginsDirectory is { } bundled
-            ? [_options.PluginsDirectory, bundled]
-            : [_options.PluginsDirectory];
-        await _catalog.LoadAllAsync(roots, this, cancellationToken);
+        if (_options.SharedPlugins is null)
+        {
+            string[] roots = _options.BundledPluginsDirectory is { } bundled
+                ? [_options.PluginsDirectory, bundled]
+                : [_options.PluginsDirectory];
+            await _catalog.LoadAllAsync(roots, this, cancellationToken);
+        }
         _known.Load();
         _known.Remember(_catalog.Widgets);
         BackupLayout();
@@ -978,7 +987,8 @@ public event Action? LayoutChanged;
         foreach (var runtime in _runtimes.Values)
             await runtime.DisposeAsync();
         _runtimes.Clear();
-        await _catalog.DisposeAsync();
+        if (_options.SharedPlugins is null)
+            await _catalog.DisposeAsync();
     }
 
     // --- IWidgetContextOwner

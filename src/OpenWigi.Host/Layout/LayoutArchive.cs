@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using OpenWigi.Sdk;
 
 namespace OpenWigi.Host.Layout;
 
@@ -52,14 +53,14 @@ public static class LayoutArchive
     /// Lê o layout de um arquivo para restaurar: a cópia exportada (.zip) ou um <c>layout.json</c> solto (como as cópias
     /// automáticas). Arquivo que não é layout, ou de versão mais nova, dá <see cref="InvalidDataException"/>.
     /// </summary>
-    public static DashboardLayout Read(string path)
+    public static DashboardLayout Read(string path, GridGeometry? grid = null)
     {
         if (!IsArchive(path))
-            return LayoutStore.Parse(File.ReadAllText(path));
+            return LayoutStore.Parse(File.ReadAllText(path), grid);
         using var zip = OpenArchive(path);
         var entry = zip.GetEntry(LayoutEntry) ?? throw new InvalidDataException("O .zip não é uma cópia de layout do OpenWigiDash (falta o layout.json).");
         using var reader = new StreamReader(entry.Open());
-        return LayoutStore.Parse(reader.ReadToEnd());
+        return LayoutStore.Parse(reader.ReadToEnd(), grid);
     }
 
     /// <summary>
