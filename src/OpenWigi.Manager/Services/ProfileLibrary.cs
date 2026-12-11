@@ -129,24 +129,24 @@ public sealed class ProfileLibrary(AgentClient agent, ManagerSettings settings, 
         var parts = new List<string>();
         var restart = device.IsPrimary;
         if (profile is null)
-            parts.Add($"{device.Label} passa a usar um perfil novo, sem widgets.");
+            parts.Add($"O dispositivo \"{device.Label}\" passa a usar um perfil novo, sem widgets.");
         else
         {
-            parts.Add($"{device.Label} passa a usar o perfil \"{profile.Name}\".");
+            parts.Add($"O dispositivo \"{device.Label}\" passa a usar o perfil \"{profile.Name}\".");
             var target = device.Target;
             var reshaped = profile.Kind != target.Kind
                 || (target.Kind != DeviceKind.WigiDash && (profile.Columns != target.Columns || profile.Rows != target.Rows));
             if (reshaped)
-                parts.Add("O perfil ganha a grade deste dispositivo: widget que não couber sai da página (fica na cópia automática). " +
+                parts.Add($"O perfil \"{profile.Name}\" ganha a grade do dispositivo \"{device.Label}\": widget que não couber sai da página (fica na cópia automática). " +
                     "Para manter o original como está, duplique-o antes na página Perfis.");
             if (DeviceOf(profile, devices) is { } elsewhere && elsewhere.DeviceId != device.DeviceId)
             {
-                parts.Add($"Ele sai de {elsewhere.Label}, que fica com um perfil novo vazio.");
+                parts.Add($"O perfil sai do dispositivo \"{elsewhere.Label}\", que fica com um perfil novo vazio.");
                 restart |= elsewhere.IsPrimary;
             }
         }
         if (current is not null)
-            parts.Add($"O perfil de agora (\"{current.Name}\") fica guardado na biblioteca.");
+            parts.Add($"O perfil que o dispositivo \"{device.Label}\" usa agora (\"{current.Name}\") fica guardado na biblioteca.");
         if (restart)
             parts.Add("O OpenWigiDash fecha e abre de novo para trocar o perfil da WigiDash principal.");
         return string.Join(" ", parts);
