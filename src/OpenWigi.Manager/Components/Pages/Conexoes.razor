@@ -26,7 +26,7 @@
 
     @if (Agent.Status is AgentStatus.NoService)
     {
-        <MudAlert Severity="Severity.Warning" Dense="true">@Agent.Reason As WigiDash (USB e virtuais) dependem do serviço.</MudAlert>
+        <MudAlert Severity="Severity.Warning" Dense="true">@Agent.Reason As WigiDash do USB e os emuladores dependem do serviço.</MudAlert>
     }
 
     <MudPaper Class="pa-4" Outlined="true">
@@ -47,29 +47,9 @@
 
     <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Dispositivos virtuais</MudText>
-        @foreach (var device in ServiceDevices(DeviceKind.Virtual))
-        {
-            @DeviceRow(device)
-        }
-        <MudSelect T="int" Label="WigiDash virtuais a mais" Value="ExtraVirtuals" ValueChanged="SetExtraVirtuals"
-                   Variant="Variant.Outlined" Dense="true" Style="max-width: 320px" Class="mt-3 mb-1"
-                   Disabled="@(Agent.Status is AgentStatus.NoService)">
-            @for (var i = 0; i <= SetExtraVirtualDevices.Max; i++)
-            {
-                var count = i;
-                <MudSelectItem Value="count">@(count == 0 ? "Nenhuma" : count.ToString())</MudSelectItem>
-            }
-        </MudSelect>
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
-            Para testar sem os aparelhos. Além do aparelho principal (que pode ser virtual, em Ajustes). Vale para todos os
-            usuários deste PC; com a tela em outra sessão, só quem está com ela muda.
-        </MudText>
-    </MudPaper>
-
-    <MudPaper Class="pa-4" Outlined="true">
-        <MudText Typo="Typo.overline" Color="Color.Secondary">Monitores deste PC</MudText>
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
-            Uma janela sem borda num monitor (como um de 5 polegadas embaixo do principal), com páginas e widgets só dela,
+            Uma janela sem borda num monitor deste PC (como um de 5 polegadas embaixo do principal, ou só um pedaço de
+            uma tela), com páginas e widgets só dela,
             numa grade do tamanho da janela. O clique ou o toque nela vira toque, sem tirar o foco da janela em que você
             está. Mudar o tamanho refaz a grade: widget que não couber sai da página (fica a cópia do layout).
         </MudText>
@@ -88,7 +68,7 @@
                     <MudSpacer />
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.GridView"
                                Disabled="@(view is null)" OnClick="() => Edit(w.MonitorKey)">Editar widgets</MudButton>
-                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" title="Tirar este monitor"
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" title="Tirar este dispositivo virtual"
                                    OnClick="() => Settings.RemoveScreenWindow(w.Id)" />
                 </MudStack>
                 @WindowControls(w)
@@ -98,9 +78,9 @@
         @if (_adding == "monitor")
         {
             <MudPaper Class="pa-3" Outlined="true">
-                <MudText Typo="Typo.subtitle2" Class="mb-2">Novo monitor</MudText>
+                <MudText Typo="Typo.subtitle2" Class="mb-2">Novo dispositivo virtual</MudText>
                 <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Wrap="Wrap.Wrap">
-                    <MudTextField T="string" @bind-Value="_monitorName" Label="Nome do monitor" Placeholder="@NextMonitorName" Variant="Variant.Outlined"
+                    <MudTextField T="string" @bind-Value="_monitorName" Label="Nome" Placeholder="@NextMonitorName" Variant="Variant.Outlined"
                                   Margin="Margin.Dense" Style="max-width: 260px" Immediate="true" AutoFocus="true"
                                   Error="@(MonitorNameError is not null)" ErrorText="@MonitorNameError" />
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="AddMonitor" Disabled="@(MonitorNameError is not null)">Adicionar</MudButton>
@@ -114,7 +94,7 @@
         else
         {
             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick='() => StartAdd("monitor")'>
-                Adicionar monitor
+                Adicionar dispositivo virtual
             </MudButton>
         }
     </MudPaper>
@@ -188,6 +168,38 @@
             }
         }
     </MudPaper>
+
+    @{
+        var emulators = ServiceDevices(DeviceKind.Virtual);
+        var emulatorsTitle = emulators.Count > 0 ? $"Emuladores de WigiDash (para testes) · {emulators.Count}" : "Emuladores de WigiDash (para testes)";
+    }
+    <MudExpansionPanels Outlined="true" Elevation="0">
+        <MudExpansionPanel Text="@emulatorsTitle"
+                           Expanded="@(emulators.Count > 0)">
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+                Uma WigiDash de mentira, simulada pelo serviço: o mesmo formato (1016x592, grade 10x8) e o mesmo caminho da
+                WigiDash do USB (sessões, tela de bloqueio). Serve para testar sem o aparelho; para ver, espelhe numa janela.
+                O aparelho principal também pode ser um emulador (Ajustes > Aparelho ativo).
+            </MudText>
+            @foreach (var device in emulators)
+            {
+                @DeviceRow(device)
+            }
+            <MudSelect T="int" Label="Emuladores a mais" Value="ExtraVirtuals" ValueChanged="SetExtraVirtuals"
+                       Variant="Variant.Outlined" Dense="true" Style="max-width: 320px" Class="mt-3 mb-1"
+                       Disabled="@(Agent.Status is AgentStatus.NoService)">
+                @for (var i = 0; i <= SetExtraVirtualDevices.Max; i++)
+                {
+                    var count = i;
+                    <MudSelectItem Value="count">@(count == 0 ? "Nenhum" : count.ToString())</MudSelectItem>
+                }
+            </MudSelect>
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+                Além do aparelho principal. Vale para todos os usuários deste PC; com a tela em outra sessão, só quem está
+                com ela muda.
+            </MudText>
+        </MudExpansionPanel>
+    </MudExpansionPanels>
 
     </MudStack>
     </MudTabPanel>
@@ -429,7 +441,7 @@
             Settings.SaveScreenWindow(new ScreenWindow(Guid.NewGuid(), ScreenWindowKind.Mirror, device.Name, device.Entry.Key));
     }
 
-    private string NextMonitorName => $"Monitor {WindowsOf(ScreenWindowKind.Monitor).Count + 1}";
+    private string NextMonitorName => $"Dispositivo virtual {WindowsOf(ScreenWindowKind.Monitor).Count + 1}";
 
     private void AddMonitor()
     {
@@ -447,7 +459,7 @@
     // "except" = o próprio item, quando é ele que está sendo renomeado.
     private string? MonitorNameErrorFor(string name, Guid? except = null) =>
         !string.IsNullOrWhiteSpace(name) && WindowsOf(ScreenWindowKind.Monitor).Any(w => w.Id != except && SameName(w.Name, name))
-            ? "Já existe um monitor com esse nome." : null;
+            ? "Já existe um dispositivo virtual com esse nome." : null;
 
     private string? PairNameErrorFor(string name, Guid? except = null) =>
         !string.IsNullOrWhiteSpace(name) && Network.Pairings.Any(p => p.Id != except && SameName(p.Name, name))

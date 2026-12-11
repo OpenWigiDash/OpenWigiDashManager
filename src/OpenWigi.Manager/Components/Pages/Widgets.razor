@@ -597,7 +597,7 @@
 
     private string DeviceLabel => Agent.Device switch
     {
-        { Kind: DeviceKind.Virtual } => "WigiDash virtual",
+        { Kind: DeviceKind.Virtual } => "Emulador de WigiDash",
         { Connected: true } => "WigiDash conectado",
         _ => "Desconectado",
     };
