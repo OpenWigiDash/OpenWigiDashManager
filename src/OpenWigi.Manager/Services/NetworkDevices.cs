@@ -62,13 +62,39 @@ public sealed class NetworkDevices : IAsyncDisposable
         _logger = loggers.CreateLogger<NetworkDevices>();
         _path = Path.Combine(ManagerPaths.Data, "network-devices.json");
         _pairings = Load();
+        _agent.NetworkGatewayChanged += () => Changed?.Invoke();
     }
 
-    public int Port { get; private set; } = DefaultPort;
+    /// <summary>
+    /// A porta que vai no link e no QR: a que o serviço atende na rede para todos os usuários do PC. Este manager serve
+    /// só no loopback (<see cref="LocalPort"/>) e o serviço repassa a ele as conexões dos links dele.
+    /// </summary>
+    public int Port => _agent.NetworkGateway is { Port: > 0 } gateway ? gateway.Port : DefaultPort;
+
+    /// <summary>Onde este manager serve, em 127.0.0.1 (0 = parado).</summary>
+    public int LocalPort { get; private set; }
+
     public bool Running => _listener is not null;
 
-    /// <summary>Por que o servidor não abriu (porta em uso, por exemplo), ou null.</summary>
-    public string? Error { get; private set; }
+    private string? _listenError;
+
+    /// <summary>Por que os aparelhos da rede não alcançam este PC agora (sem serviço, porta da rede em uso), ou null.</summary>
+    public string? Error => _listenError ?? (Running ? _agent.NetworkGateway switch
+    {
+        null => "Sem o serviço OpenWigiDash os aparelhos da rede não alcançam este PC: é ele que atende a porta da rede. " +
+            "Ele está instalado e rodando?",
+        { Listening: false } gateway => gateway.Error ?? "O serviço OpenWigiDash não está atendendo a porta da rede.",
+        _ => null,
+    } : null);
+
+    /// <summary>Conta ao serviço a porta local e os links (SHA-256 do código), para ele repassar as conexões.</summary>
+    private void Announce()
+    {
+        List<string> hashes;
+        lock (_gate)
+            hashes = [.. _pairings.Select(p => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(p.Token))))];
+        _ = _agent.SetNetworkEndpointAsync(new OpenWigi.Ipc.NetworkEndpoint(LocalPort, hashes));
+    }
 
     public event Action? Changed;
 
@@ -111,6 +137,7 @@ public sealed class NetworkDevices : IAsyncDisposable
             _pairings.Add(pairing);
             Save();
         }
+        Announce();
         Changed?.Invoke();
         return pairing;
     }
@@ -125,6 +152,7 @@ public sealed class NetworkDevices : IAsyncDisposable
             Save();
             _sessions.Remove(id, out session);
         }
+        Announce();
         if (session is not null)
             await session.CloseAsync();
         Changed?.Invoke();
@@ -218,25 +246,31 @@ public sealed class NetworkDevices : IAsyncDisposable
         Changed?.Invoke();
     }
 
-    public Task StartAsync(int port = DefaultPort)
+    /// <summary>
+    /// Abre o servidor dos aparelhos na rede deste usuário em 127.0.0.1, numa porta livre, e avisa o serviço, que atende
+    /// a porta da rede (<see cref="Port"/>) e repassa as conexões. Dois usuários do Windows com o manager aberto não
+    /// brigam pela porta.
+    /// </summary>
+    public Task StartAsync()
     {
         if (_listener is not null)
             return Task.CompletedTask;
-        Port = port;
         try
         {
-            var listener = new TcpListener(IPAddress.Any, port);
+            var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             _listener = listener;
-            Error = null;
+            LocalPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+            _listenError = null;
             _stop = new CancellationTokenSource();
             _ = Task.Run(() => AcceptLoopAsync(listener, _stop.Token));
-            _logger.LogInformation("Dispositivos na rede: servindo na porta {Port}", port);
+            _logger.LogInformation("Dispositivos na rede: servindo em 127.0.0.1:{Port} (o serviço atende a rede)", LocalPort);
+            Announce();
         }
         catch (SocketException ex)
         {
-            Error = $"Não deu para abrir a porta {port}: {ex.Message}";
-            _logger.LogWarning("Dispositivos na rede: {Error}", Error);
+            _listenError = $"Não deu para abrir o servidor dos aparelhos na rede: {ex.Message}";
+            _logger.LogWarning("Dispositivos na rede: {Error}", _listenError);
         }
         Changed?.Invoke();
         return Task.CompletedTask;
@@ -246,7 +280,11 @@ public sealed class NetworkDevices : IAsyncDisposable
     {
         _stop?.Cancel();
         _listener?.Stop();
+        var wasRunning = _listener is not null;
         _listener = null;
+        LocalPort = 0;
+        if (wasRunning)
+            Announce();
         List<Session> sessions;
         lock (_gate)
         {
