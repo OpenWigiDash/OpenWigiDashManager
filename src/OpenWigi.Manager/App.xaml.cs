@@ -437,8 +437,19 @@ public partial class App : System.Windows.Application
         };
         if (_screens.TryGetValue(window.Id, out var open) && open.Shape != shape)
         {
-            await CloseScreenAsync(window.Id);
-            open = null;
+            if (open.Shape.Item1 == shape.Item1 && open.Shape.Item4 == shape.Item4 && window.Kind != ScreenWindowKind.Mirror
+                && await ReplaceSourceAsync(open, window, size) is { } replaced)
+            {
+                // Só o tamanho ou a grade mudou (Ctrl + roda do mouse, Mover e ajustar): a janela fica e o painel por dentro
+                // é trocado, em vez de fechar e abrir (que piscava).
+                open = replaced with { Shape = shape };
+                _screens[window.Id] = open;
+            }
+            else
+            {
+                await CloseScreenAsync(window.Id);
+                open = null;
+            }
         }
 
         var editing = settings.EditingScreenWindow == window.Id;
@@ -542,12 +553,40 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private async Task CloseScreenAsync(Guid id)
+    // O painel novo do mesmo dispositivo, com o tamanho e a grade de agora, na janela que já está aberta. null = não deu
+    // (a janela é fechada e aberta de novo).
+    private async Task<OpenScreen?> ReplaceSourceAsync(OpenScreen open, ScreenWindow window, PixelSize size)
     {
-        if (!_screens.Remove(id, out var open))
-            return;
-        open.Window.Close();
-        switch (open.Source)
+        var loggers = _services!.GetRequiredService<ILoggerFactory>();
+        IScreenSource source;
+        switch (window.Kind)
+        {
+            case ScreenWindowKind.Monitor:
+                // O painel velho sai antes: os dois abririam o mesmo layout e as mesmas instâncias ao mesmo tempo.
+                await DisposeSourceAsync(open.Source);
+                var agent = _services!.GetRequiredService<AgentClient>();
+                var local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(), window.MonitorKey,
+                    window.Name, size, window.Columns, window.Rows, loggers);
+                agent.RegisterLocal(local.Key, window.Name, local.Profile.Name, local.Host);
+                source = local;
+                break;
+            case ScreenWindowKind.Remote:
+                if (RemoteScreenSource.Create(window.Target, size, loggers) is not { } remote)
+                    return null;
+                remote.Changed += () => Dispatcher.BeginInvoke(new Action(() => _tray?.Refresh()));
+                await DisposeSourceAsync(open.Source);
+                source = remote;
+                break;
+            default:
+                return null;
+        }
+        open.Window.SetSource(source);
+        return open with { Source = source };
+    }
+
+    private async Task DisposeSourceAsync(IScreenSource source)
+    {
+        switch (source)
         {
             case LocalDevice local:
                 _services?.GetRequiredService<AgentClient>().UnregisterLocal(local.Key);
@@ -560,6 +599,14 @@ public partial class App : System.Windows.Application
                 disposable.Dispose();
                 break;
         }
+    }
+
+    private async Task CloseScreenAsync(Guid id)
+    {
+        if (!_screens.Remove(id, out var open))
+            return;
+        open.Window.Close();
+        await DisposeSourceAsync(open.Source);
     }
 
     private async Task CloseScreensAsync()
