@@ -277,30 +277,63 @@ public sealed class LayoutStore(string path, GridGeometry? grid = null)
     public string BackupDirectory => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "backups");
 
     /// <summary>
-    /// Copia o layout atual para <see cref="BackupDirectory"/> como <c>layout-AAAAMMDD-HHMMSS.json</c> e guarda só as
+    /// Guarda o layout atual em <see cref="BackupDirectory"/> como <c>layout-AAAAMMDD-HHMMSS.zip</c>, no mesmo formato da
+    /// cópia manual (<see cref="LayoutArchive"/>): o <c>layout.json</c> e as configurações e arquivos dos widgets dele,
+    /// lidos de <paramref name="instancesRoot"/> (padrão: <c>instances</c> ao lado do layout). Guarda só as
     /// <paramref name="keep"/> mais novas. Para voltar a uma: Ajustes > Layout, ou <see cref="DashboardHost.RestoreLayoutAsync"/>.
-    /// Sem layout, ou igual à última cópia, não faz nada. Devolve o caminho da cópia nova, ou null.
+    /// Sem layout, ou igual à última cópia (layout e arquivos dos widgets), não faz nada. Devolve o caminho da cópia nova, ou null.
     /// </summary>
-    public string? Backup(DateTimeOffset now, int keep = 10)
+    public string? Backup(DateTimeOffset now, int keep = 10, string? instancesRoot = null)
     {
         if (!File.Exists(Path))
             return null;
-        var current = File.ReadAllBytes(Path);
+        var text = File.ReadAllText(Path);
+        var instances = instancesRoot ?? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "instances");
+        var ids = InstanceIdsOf(text);
+        var fingerprint = LayoutArchive.Fingerprint(text, ids, instances);
         Directory.CreateDirectory(BackupDirectory);
         var existing = Backups();
-        if (existing.Count > 0 && File.ReadAllBytes(existing[0]).AsSpan().SequenceEqual(current))
+        if (existing.Count > 0 && LayoutArchive.FingerprintOf(existing[0]) == fingerprint)
             return null;
 
-        var copy = System.IO.Path.Combine(BackupDirectory, $"layout-{now.LocalDateTime:yyyyMMdd-HHmmss}.json");
-        File.WriteAllBytes(copy, current);
+        var copy = System.IO.Path.Combine(BackupDirectory, $"layout-{now.LocalDateTime:yyyyMMdd-HHmmss}{LayoutArchive.Extension}");
+        LayoutArchive.Export(copy, text, ids, instances, fingerprint);
         foreach (var old in Backups().Skip(Math.Max(1, keep)))
             File.Delete(old);
         return copy;
     }
 
-    /// <summary>As cópias de <see cref="Backup"/>, da mais nova para a mais velha (o nome tem a data).</summary>
+    /// <summary>
+    /// As cópias de <see cref="Backup"/>, da mais nova para a mais velha (o nome tem a data). Vale também o
+    /// <c>layout-*.json</c> das versões antigas, que só tinham o layout.
+    /// </summary>
     public IReadOnlyList<string> Backups() => Directory.Exists(BackupDirectory)
-        ? Directory.GetFiles(BackupDirectory, "layout-*.json").OrderDescending(StringComparer.Ordinal).ToList()
+        ? Directory.GetFiles(BackupDirectory, "layout-*.*")
+            .Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || f.EndsWith(LayoutArchive.Extension, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => System.IO.Path.GetFileNameWithoutExtension(f), StringComparer.Ordinal)
+            .ToList()
         : [];
+
+    // Os ids das instâncias direto do JSON: o layout ainda não foi aberto (pode estar com defeito ou ser de outra grade),
+    // e a cópia tem de levar os widgets todos, mesmo os que não cabem na grade da WigiDash.
+    internal static IReadOnlyList<Guid> InstanceIdsOf(string text)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject root || root["pages"] is not JsonArray pages)
+                return [];
+            var ids = new List<Guid>();
+            foreach (var page in pages)
+                if (page?["widgets"] is JsonArray widgets)
+                    foreach (var widget in widgets)
+                        if (widget?["instanceId"] is JsonValue value && value.TryGetValue<string>(out var id) && Guid.TryParse(id, out var guid))
+                            ids.Add(guid);
+            return ids.Distinct().ToList();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 }
 

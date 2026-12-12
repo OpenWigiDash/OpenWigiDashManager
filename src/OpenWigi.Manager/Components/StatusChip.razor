@@ -1,44 +1,116 @@
+@using System.Collections.Generic
 @implements IDisposable
 @inject AgentClient Agent
+@inject NavigationManager Nav
 
-<MudTooltip Text="@Tooltip">
-    <MudChip T="string" Size="Size.Small" Color="@ChipColor" Variant="Variant.Outlined" Icon="@ChipIcon">@Label</MudChip>
+@* Estado das telas que este PC projeta. Com um dispositivo só, o estado dele; com vários, um resumo ("2 de 3 ativos")
+   e a lista no tooltip. Clicar abre Conexões. *@
+<MudTooltip>
+    <TooltipContent>
+        @if (Views.Count > 1)
+        {
+            @foreach (var view in Views)
+            {
+                <div style="text-align: left">@(IsOk(view) ? "●" : "▲") @view.Name: @StateOf(view)</div>
+            }
+        }
+        else
+        {
+            @SingleTooltip
+        }
+    </TooltipContent>
+    <ChildContent>
+        <MudChip T="string" Size="Size.Small" Color="@ChipColor" Variant="Variant.Outlined" Icon="@ChipIcon"
+                 OnClick='() => Nav.NavigateTo("/conexoes")'>@Label</MudChip>
+    </ChildContent>
 </MudTooltip>
 
 @code {
+    private IReadOnlyList<AgentClient.DeviceView> Views = [];
+
     // O serviço está tentando de novo com o aparelho no cabo: um aviso só, em vez de piscar entre
     // "Mostrando o seu painel" e "Aparelho desconectado" a cada tentativa.
     private bool Reconnecting => Agent.Status != AgentStatus.NoService && Agent.Device.Reconnecting;
 
-    private string Tooltip => Reconnecting
+    private bool Many => Views.Count > 1 && Agent.Status != AgentStatus.NoService;
+
+    // Dispositivos do serviço sem cabo ou desligados; os locais (janelas e navegadores) estão sempre ativos.
+    private static bool IsOk(AgentClient.DeviceView view) => view.IsOwner;
+
+    private static bool IsMissing(AgentClient.DeviceView view) => !view.Local && !view.Entry.Connected;
+
+    private string StateOf(AgentClient.DeviceView view) =>
+        view.IsOwner ? "ativo"
+        : IsMissing(view) ? "desconectado"
+        : "tela em outra sessão";
+
+    private string SingleTooltip => Reconnecting
         ? "A conexão USB com o WigiDash está caindo. O serviço está tentando de novo e, se precisar, reseta o USB sozinho."
         : Agent.Reason;
 
-    private string Label => Reconnecting ? "Reconectando ao aparelho…" : Agent.Status switch
+    private string Label
     {
-        AgentStatus.Owner => "Mostrando o seu painel",
-        AgentStatus.Waiting => "Tela em outra sessão",
-        AgentStatus.NoDevice => "Aparelho desconectado",
-        _ => "Serviço não encontrado",
-    };
+        get
+        {
+            if (Many)
+            {
+                var live = Views.Count(IsOk);
+                return live == Views.Count ? $"{Views.Count} dispositivos ativos" : $"{live} de {Views.Count} dispositivos ativos";
+            }
+            return Reconnecting ? "Reconectando ao aparelho…" : Agent.Status switch
+            {
+                AgentStatus.Owner => "Mostrando o seu painel",
+                AgentStatus.Waiting => "Tela em outra sessão",
+                AgentStatus.NoDevice => "Aparelho desconectado",
+                _ => "Serviço não encontrado",
+            };
+        }
+    }
 
-    private Color ChipColor => Reconnecting ? Color.Info : Agent.Status switch
+    private Color ChipColor
     {
-        AgentStatus.Owner => Color.Success,
-        AgentStatus.Waiting => Color.Secondary,
-        _ => Color.Warning,
-    };
+        get
+        {
+            if (Many)
+                return Views.All(IsOk) ? Color.Success : Views.Any(IsMissing) ? Color.Warning : Color.Secondary;
+            return Reconnecting ? Color.Info : Agent.Status switch
+            {
+                AgentStatus.Owner => Color.Success,
+                AgentStatus.Waiting => Color.Secondary,
+                _ => Color.Warning,
+            };
+        }
+    }
 
-    private string ChipIcon => Reconnecting ? Icons.Material.Filled.Sync : Agent.Status switch
+    private string ChipIcon
     {
-        AgentStatus.Owner => Icons.Material.Filled.CheckCircle,
-        AgentStatus.Waiting => Icons.Material.Filled.PauseCircle,
-        _ => Icons.Material.Filled.Warning,
-    };
+        get
+        {
+            if (Many)
+                return Views.All(IsOk) ? Icons.Material.Filled.CheckCircle
+                    : Views.Any(IsMissing) ? Icons.Material.Filled.Warning : Icons.Material.Filled.PauseCircle;
+            return Reconnecting ? Icons.Material.Filled.Sync : Agent.Status switch
+            {
+                AgentStatus.Owner => Icons.Material.Filled.CheckCircle,
+                AgentStatus.Waiting => Icons.Material.Filled.PauseCircle,
+                _ => Icons.Material.Filled.Warning,
+            };
+        }
+    }
 
-    protected override void OnInitialized() => Agent.Changed += Refresh;
+    protected override void OnInitialized()
+    {
+        Agent.Changed += Refresh;
+        Views = Agent.DeviceViews;
+    }
 
-    private void Refresh() => InvokeAsync(StateHasChanged);
+    protected override void OnParametersSet() => Views = Agent.DeviceViews;
+
+    private void Refresh() => InvokeAsync(() =>
+    {
+        Views = Agent.DeviceViews;
+        StateHasChanged();
+    });
 
     public void Dispose() => Agent.Changed -= Refresh;
 }

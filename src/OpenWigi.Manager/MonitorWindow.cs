@@ -26,14 +26,18 @@ namespace OpenWigi.Manager;
 /// </remarks>
 public sealed class MonitorWindow : Window
 {
-    private readonly IScreenSource _source;
+    private IScreenSource _source;
     private readonly ManagerSettings _settings;
     private readonly Guid _id;
     private readonly MenuItem[] _layerItems;
-    private readonly WriteableBitmap _bitmap;
+    private WriteableBitmap _bitmap;
     private readonly Image _image;
     private readonly TextBlock _status;
     private readonly Border _editFrame;
+    private readonly Border _ctrlFrame;
+    private readonly DispatcherTimer _ctrlWatch;
+    private bool _ctrlMode;
+    private bool _dragging;
     private IntPtr _hwnd;
     private bool _pressed;
     private bool _editing;
@@ -111,10 +115,53 @@ public sealed class MonitorWindow : Window
             Visibility = Visibility.Collapsed,
         };
 
+        // Com o Ctrl apertado e o mouse em cima: a mesma borda acesa do modo de edição e a cruz de mover no meio, para
+        // mostrar que o clique agora arrasta (e a roda muda o tamanho) em vez de tocar.
+        var accent = Color.FromRgb(0x5B, 0x8D, 0xEF);
+        var cross = new TextBlock
+        {
+            Text = "\uE7C2",
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 40,
+            Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var crossHint = new TextBlock
+        {
+            Text = "Arraste para mover · roda do mouse: tamanho",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xCB, 0xD3)),
+            FontSize = 12,
+            Margin = new Thickness(0, 6, 0, 0),
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var crossPanel = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x12, 0x13, 0x18)),
+            Margin = new Thickness(12),
+        };
+        crossPanel.Children.Add(new Border { Padding = new Thickness(16, 12, 16, 10), Child = new StackPanel { Children = { cross, crossHint } } });
+        _ctrlFrame = new Border
+        {
+            BorderBrush = new SolidColorBrush(accent),
+            BorderThickness = new Thickness(3),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, accent.R, accent.G, accent.B)),
+            Child = crossPanel,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        _ctrlWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _ctrlWatch.Tick += (_, _) => UpdateCtrlMode();
+
         var root = new Grid();
         root.Children.Add(_image);
         root.Children.Add(_status);
         root.Children.Add(_editFrame);
+        root.Children.Add(_ctrlFrame);
+        root.MouseEnter += (_, _) => { _ctrlWatch.Start(); UpdateCtrlMode(); };
+        root.MouseLeave += (_, _) => UpdateCtrlMode();
         Content = root;
 
         root.MouseLeftButtonDown += OnPress;
@@ -136,6 +183,20 @@ public sealed class MonitorWindow : Window
         var move = new MenuItem { Header = "Mover e ajustar", Icon = Glyph("\uE7C2") };
         move.Click += (_, _) => _settings.EditingScreenWindow = _editing ? null : _id;
         menu.Items.Add(move);
+        var frame = new MenuItem { Header = "Mostrar borda da janela", Icon = Glyph("\uE737"), IsCheckable = false };
+        frame.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Framed = !window.Framed });
+        };
+        menu.Items.Add(frame);
+        var rounded = new MenuItem { Header = "Cantos arredondados", Icon = Glyph("\uE71A"), IsCheckable = false };
+        rounded.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Rounded = !window.Rounded });
+        };
+        menu.Items.Add(rounded);
         var layer = new MenuItem { Header = "Camada", Icon = Glyph("\uE81E") };
         _layerItems =
         [
@@ -174,6 +235,8 @@ public sealed class MonitorWindow : Window
         menu.Opened += (_, _) =>
         {
             move.Header = _editing ? "Concluir mover e ajustar" : "Mover e ajustar";
+            frame.IsChecked = _framed;
+            rounded.IsChecked = _rounded;
             foreach (var item in _layerItems)
                 item.IsChecked = (MonitorLayer)item.Tag == _layer;
         };
@@ -193,6 +256,7 @@ public sealed class MonitorWindow : Window
         _source.Changed += OnStatus;
         Closed += (_, _) =>
         {
+            _ctrlWatch.Stop();
             _source.PixelsChanged -= OnPreview;
             _source.Changed -= OnStatus;
         };
@@ -214,6 +278,22 @@ public sealed class MonitorWindow : Window
 
     // A janela não pega o foco (WS_EX_NOACTIVATE), então o estado do teclado vem direto do Windows, não do WPF.
     private static bool CtrlDown() => (GetAsyncKeyState(VkControl) & 0x8000) != 0;
+
+    // Liga e desliga a borda acesa e a cruz do Ctrl. A janela não tem o foco, então o Ctrl é lido do Windows a cada 60 ms
+    // enquanto o mouse está em cima (ou arrastando); fora disso o relógio para.
+    private void UpdateCtrlMode()
+    {
+        var hovering = IsMouseOver || _dragging;
+        var on = !_editing && hovering && CtrlDown();
+        if (!hovering && !on)
+            _ctrlWatch.Stop();
+        if (on == _ctrlMode)
+            return;
+        _ctrlMode = on;
+        _ctrlFrame.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        _image.Cursor = on || _editing ? Cursors.SizeAll : Cursors.Hand;
+        Mouse.UpdateCursor();
+    }
 
     private void OnWheel(object sender, MouseWheelEventArgs e)
     {
@@ -250,7 +330,10 @@ public sealed class MonitorWindow : Window
         EnsureHandle();
         _layer = options.Layer;
         Topmost = _layer == MonitorLayer.Topmost;
+        _framed = options.Framed;
+        _rounded = options.Rounded;
         SetEditing(editing);
+        ApplyCorners();
         Place(options.Placement);
         if (_layer == MonitorLayer.Bottom)
             SetWindowPos(_hwnd, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
@@ -316,7 +399,15 @@ public sealed class MonitorWindow : Window
         _editing = editing;
         _editFrame.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         _image.Cursor = editing ? Cursors.SizeAll : Cursors.Hand;
+        if (_framed)
+        {
+            // Com a borda do Windows (como a prévia): barra de título para arrastar, bordas para mudar o tamanho e o X.
+            ClearValue(WindowChrome.WindowChromeProperty);
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            return;
+        }
         // Sem moldura do Windows: a borda de redimensionar só existe no modo de edição.
+        WindowStyle = WindowStyle.None;
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 0,
@@ -324,6 +415,45 @@ public sealed class MonitorWindow : Window
             ResizeBorderThickness = new Thickness(editing ? 8 : 0),
             UseAeroCaptionButtons = false,
         });
+    }
+
+    private bool _framed;
+    private bool _rounded;
+    private bool _closingByApp;
+
+    // Cantos arredondados pelo próprio Windows 11 (DWM), como nas janelas comuns; no Windows 10 não há como, fica reto.
+    private void ApplyCorners()
+    {
+        if (_hwnd == IntPtr.Zero)
+            return;
+        var preference = _rounded ? DwmCornerRound : DwmCornerDoNotRound;
+        _ = DwmSetWindowAttribute(_hwnd, DwmaWindowCornerPreference, ref preference, sizeof(int));
+    }
+
+    private const int DwmaWindowCornerPreference = 33;
+    private const int DwmCornerDoNotRound = 1;
+    private const int DwmCornerRound = 2;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// <summary>Fecha a janela de vez (o manager tirou a janela ou está saindo).</summary>
+    public void CloseFromApp()
+    {
+        _closingByApp = true;
+        Close();
+    }
+
+    // O X da borda faz o mesmo que "Fechar esta janela" no menu: desliga a janela em Conexões, e o manager fecha.
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_closingByApp)
+        {
+            e.Cancel = true;
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Enabled = false });
+        }
+        base.OnClosing(e);
     }
 
     private void EnsureHandle()
@@ -343,7 +473,16 @@ public sealed class MonitorWindow : Window
         if (_editing || CtrlDown())
         {
             // DragMove entra no laço de mover do Windows, que termina com WM_EXITSIZEMOVE (onde o lugar é gravado).
-            DragMove();
+            _dragging = true;
+            try
+            {
+                DragMove();
+            }
+            finally
+            {
+                _dragging = false;
+                UpdateCtrlMode();
+            }
             return;
         }
         _pressed = true;
@@ -356,7 +495,31 @@ public sealed class MonitorWindow : Window
         if (_source.Pixels is not { } pixels || pixels.Length < _source.Size.Width * _source.Size.Height * 2)
             return;
         var size = _source.Size;
-        Dispatcher.BeginInvoke(() => _bitmap.WritePixels(new Int32Rect(0, 0, size.Width, size.Height), pixels, size.Width * 2, 0));
+        Dispatcher.BeginInvoke(() =>
+        {
+            // Painel trocado por um de outro tamanho (ver SetSource): a imagem nova entra só quando chega, sem piscar.
+            if (_bitmap.PixelWidth != size.Width || _bitmap.PixelHeight != size.Height)
+            {
+                _bitmap = new WriteableBitmap(size.Width, size.Height, 96, 96, PixelFormats.Bgr565, null);
+                _image.Source = _bitmap;
+            }
+            _bitmap.WritePixels(new Int32Rect(0, 0, size.Width, size.Height), pixels, size.Width * 2, 0);
+        });
+    }
+
+    /// <summary>
+    /// Troca o painel que a janela mostra (o mesmo dispositivo com outro tamanho de grade) sem fechar a janela: a última
+    /// imagem fica até a nova chegar. Chame na thread da UI.
+    /// </summary>
+    public void SetSource(IScreenSource source)
+    {
+        _source.PixelsChanged -= OnPreview;
+        _source.Changed -= OnStatus;
+        _source = source;
+        _source.PixelsChanged += OnPreview;
+        _source.Changed += OnStatus;
+        OnPreview();
+        OnStatus();
     }
 
     // Sem a tela (outra sessão, aparelho desligado, sem serviço) a última imagem fica, com o motivo por cima.

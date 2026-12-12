@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using OpenWigi.Host.Layout;
 using OpenWigi.Sdk;
 
 namespace OpenWigi.Host.Profiles;
@@ -90,22 +91,32 @@ public sealed class ProfileStore(string dataDirectory)
 
     public static DeviceProfile Default { get; } = new() { Id = DefaultId, Name = "WigiDash", Kind = DeviceKind.WigiDash };
 
+    // Última leitura de cada profiles.json (o manager lê a lista a cada desenho da tela): só relê quando o arquivo muda.
+    private static readonly Dictionary<string, (DateTime Written, long Length, IReadOnlyList<DeviceProfile> Profiles)> Cache = [];
+
     /// <summary>Os perfis gravados; sem arquivo (ou ilegível), só o <see cref="Default"/>. Ids repetidos ficam no primeiro.</summary>
     public IReadOnlyList<DeviceProfile> Load()
     {
-        if (!File.Exists(Path))
+        var file = new FileInfo(Path);
+        if (!file.Exists)
             return [Default];
+        lock (Cache)
+            if (Cache.TryGetValue(Path, out var cached) && cached.Written == file.LastWriteTimeUtc && cached.Length == file.Length)
+                return cached.Profiles;
         List<DeviceProfile>? profiles;
         try
         {
-            profiles = JsonSerializer.Deserialize<List<DeviceProfile>>(File.ReadAllText(Path), Json);
+            profiles = JsonSerializer.Deserialize<List<DeviceProfile>>(ReadShared(Path), Json);
         }
         catch (JsonException)
         {
             return [Default];
         }
         var loaded = (profiles ?? []).Where(p => p is not null).DistinctBy(p => p.Id).ToList();
-        return loaded.Count == 0 ? [Default] : loaded;
+        IReadOnlyList<DeviceProfile> result = loaded.Count == 0 ? [Default] : loaded;
+        lock (Cache)
+            Cache[Path] = (file.LastWriteTimeUtc, file.Length, result);
+        return result;
     }
 
     /// <summary>Grava os perfis (escreve ao lado e troca).</summary>
@@ -114,7 +125,39 @@ public sealed class ProfileStore(string dataDirectory)
         Directory.CreateDirectory(DataDirectory);
         var temp = Path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(profiles.ToList(), Json));
-        File.Move(temp, Path, overwrite: true);
+        // Outra parte do manager pode estar lendo o arquivo nesse instante: a troca espera um pouco e tenta de novo.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, Path, overwrite: true);
+                break;
+            }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 10)
+            {
+                Thread.Sleep(20 * attempt);
+            }
+        }
+        lock (Cache)
+            Cache.Remove(Path);
+    }
+
+    // Lê deixando outro processo ou thread trocar o arquivo ao mesmo tempo (FileShare.Delete), com novas tentativas.
+    private static string ReadShared(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            catch (IOException) when (attempt < 10 && File.Exists(path))
+            {
+                Thread.Sleep(20 * attempt);
+            }
+        }
     }
 
     /// <summary>Pasta do layout e das instâncias do perfil.</summary>
@@ -127,15 +170,268 @@ public sealed class ProfileStore(string dataDirectory)
         template with { DataDirectory = DataDirectoryOf(profile), Grid = profile.CreateGrid() };
 
     /// <summary>
-    /// O perfil de um dispositivo: o que tem o id dele; senão, o primeiro do mesmo tipo sem id, que ainda não foi
-    /// dado a outro dispositivo (<paramref name="taken"/>). null = o dispositivo não tem perfil.
+    /// O perfil de um dispositivo: o que está ligado ao id dele, de qualquer tipo (o tipo acompanha o dispositivo ao
+    /// ligar, ver <see cref="Assign"/>). null = o dispositivo ainda não tem perfil. Perfil solto (sem id) fica na
+    /// biblioteca: não é pego sozinho por dispositivo novo.
     /// </summary>
-    public static DeviceProfile? Match(IEnumerable<DeviceProfile> profiles, DeviceKind kind, string? deviceId,
-        IReadOnlySet<Guid>? taken = null)
+    public static DeviceProfile? Match(IEnumerable<DeviceProfile> profiles, string? deviceId) =>
+        deviceId is null ? null : profiles.FirstOrDefault(p => string.Equals(p.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Id da WigiDash principal (a do serviço com chave vazia, ou o emulador principal).</summary>
+    public const string PrimaryDeviceId = "principal";
+
+    private static readonly Lock Gate = new();
+
+    /// <summary>
+    /// O perfil da WigiDash principal: o ligado a <see cref="PrimaryDeviceId"/>. Sem nenhum, o <see cref="Default"/> (o
+    /// de antes dos perfis), se estiver solto; se ele foi para outro dispositivo, um perfil novo vazio. Fica gravado.
+    /// </summary>
+    public DeviceProfile ResolvePrimary()
     {
-        var list = profiles.Where(p => p.Kind == kind).ToList();
-        if (deviceId is not null && list.FirstOrDefault(p => string.Equals(p.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase)) is { } own)
-            return own;
-        return list.FirstOrDefault(p => p.DeviceId is null && taken?.Contains(p.Id) != true);
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            if (Match(profiles, PrimaryDeviceId) is { } own)
+                return own;
+            var index = profiles.FindIndex(p => p.Id == DefaultId);
+            DeviceProfile primary;
+            if (index >= 0 && profiles[index].DeviceId is null)
+            {
+                primary = profiles[index] with { DeviceId = PrimaryDeviceId, Kind = DeviceKind.WigiDash };
+                profiles[index] = primary;
+            }
+            else if (index < 0)
+            {
+                primary = Default with { DeviceId = PrimaryDeviceId };
+                profiles.Insert(0, primary);
+            }
+            else
+            {
+                primary = new DeviceProfile { Name = UniqueName(profiles, "WigiDash"), Kind = DeviceKind.WigiDash, DeviceId = PrimaryDeviceId };
+                profiles.Add(primary);
+            }
+            Save(profiles);
+            return primary;
+        }
+    }
+
+    /// <summary>
+    /// O perfil do dispositivo <paramref name="deviceId"/>; sem nenhum, cria um vazio com <paramref name="create"/> (nome
+    /// livre na biblioteca) e grava. <paramref name="update"/> ajusta o perfil ao dispositivo (tamanho, grade) e grava se mudou.
+    /// </summary>
+    public DeviceProfile Resolve(string deviceId, Func<IReadOnlyList<DeviceProfile>, DeviceProfile> create,
+        Func<DeviceProfile, DeviceProfile>? update = null)
+    {
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            if (Match(profiles, deviceId) is not { } profile)
+            {
+                profile = create(profiles) with { DeviceId = deviceId };
+                profile = profile with { Name = UniqueName(profiles, profile.Name) };
+                profiles.Add(profile);
+                Save(profiles);
+            }
+            if (update is not null && update(profile) is var updated && updated != profile)
+            {
+                profiles[profiles.FindIndex(p => p.Id == profile.Id)] = updated;
+                Save(profiles);
+                profile = updated;
+            }
+            return profile;
+        }
+    }
+
+    /// <summary>
+    /// Liga o perfil <paramref name="profileId"/> ao dispositivo <paramref name="target"/>: o perfil que estava nele
+    /// fica solto na biblioteca, e o perfil (se estava em outro dispositivo) sai de lá; esse outro ganha um perfil
+    /// vazio quando abrir de novo. O perfil passa a ter o tipo, a tela e a grade do dispositivo: o layout é encaixado
+    /// na grade nova ao abrir, e o que não couber sai (a cópia automática de antes de abrir guarda tudo).
+    /// Devolve o dispositivo de onde o perfil saiu, ou null.
+    /// </summary>
+    public string? Assign(Guid profileId, ProfileTarget target)
+    {
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            var index = profiles.FindIndex(p => p.Id == profileId);
+            if (index < 0)
+                throw new InvalidOperationException("O perfil não existe mais.");
+            var previous = profiles[index].DeviceId;
+            for (var i = 0; i < profiles.Count; i++)
+                if (i != index && string.Equals(profiles[i].DeviceId, target.DeviceId, StringComparison.OrdinalIgnoreCase))
+                    profiles[i] = profiles[i] with { DeviceId = null };
+            profiles[index] = profiles[index] with
+            {
+                DeviceId = target.DeviceId,
+                Kind = target.Kind,
+                Width = target.Kind == DeviceKind.WigiDash ? 0 : target.Width,
+                Height = target.Kind == DeviceKind.WigiDash ? 0 : target.Height,
+                Columns = target.Kind == DeviceKind.WigiDash ? 0 : target.Columns,
+                Rows = target.Kind == DeviceKind.WigiDash ? 0 : target.Rows,
+            };
+            Save(profiles);
+            return string.Equals(previous, target.DeviceId, StringComparison.OrdinalIgnoreCase) ? null : previous;
+        }
+    }
+
+    /// <summary>Perfil novo vazio, solto na biblioteca (com a forma da WigiDash até ser ligado a um dispositivo).</summary>
+    public DeviceProfile Create(string name)
+    {
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            var profile = new DeviceProfile { Name = UniqueName(profiles, name), Kind = DeviceKind.WigiDash };
+            profiles.Add(profile);
+            Save(profiles);
+            return profile;
+        }
+    }
+
+    /// <summary>Cópia do perfil (páginas, widgets e as configurações deles), solta na biblioteca, com a mesma forma.</summary>
+    public DeviceProfile Duplicate(Guid profileId, string name)
+    {
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            var source = profiles.FirstOrDefault(p => p.Id == profileId) ?? throw new InvalidOperationException("O perfil não existe mais.");
+            var copy = source with { Id = Guid.NewGuid(), Name = UniqueName(profiles, name), DeviceId = null };
+            CopyData(DataDirectoryOf(source), DataDirectoryOf(copy));
+            profiles.Add(copy);
+            Save(profiles);
+            return copy;
+        }
+    }
+
+    /// <summary>Muda o nome do perfil (o nome do dispositivo não muda).</summary>
+    public void Rename(Guid profileId, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return;
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            var index = profiles.FindIndex(p => p.Id == profileId);
+            if (index < 0)
+                return;
+            profiles[index] = profiles[index] with { Name = name };
+            Save(profiles);
+        }
+    }
+
+    /// <summary>
+    /// Apaga o perfil e os dados dele. O <see cref="Default"/> não sai (os dados dele são a raiz da pasta). Quem chama
+    /// garante que o perfil não está aberto num dispositivo.
+    /// </summary>
+    public void Delete(Guid profileId)
+    {
+        if (profileId == DefaultId)
+            throw new InvalidOperationException("O perfil original não pode ser apagado.");
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            var profile = profiles.FirstOrDefault(p => p.Id == profileId);
+            if (profile is null)
+                return;
+            profiles.Remove(profile);
+            Save(profiles);
+            var folder = DataDirectoryOf(profile);
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>Nome do arquivo com o perfil (nome, tipo, tela e grade) dentro do .zip exportado.</summary>
+    public const string ProfileEntry = "profile.json";
+
+    /// <summary>
+    /// Grava o perfil num .zip: o mesmo formato da cópia do layout (dá para restaurar em Ajustes), com o
+    /// <see cref="ProfileEntry"/> a mais para importar como perfil.
+    /// </summary>
+    public void Export(Guid profileId, string destination)
+    {
+        var profile = Load().FirstOrDefault(p => p.Id == profileId) ?? throw new InvalidOperationException("O perfil não existe mais.");
+        var folder = DataDirectoryOf(profile);
+        var layoutPath = System.IO.Path.Combine(folder, "layout.json");
+        var text = File.Exists(layoutPath) ? File.ReadAllText(layoutPath) : LayoutStore.Serialize(new DashboardLayout());
+        LayoutArchive.Export(destination, text, LayoutStore.InstanceIdsOf(text), System.IO.Path.Combine(folder, "instances"));
+        LayoutArchive.AddEntryText(destination, ProfileEntry, JsonSerializer.Serialize(profile with { DeviceId = null }, Json));
+    }
+
+    /// <summary>
+    /// Traz um .zip como perfil novo, solto na biblioteca. Vale o exportado aqui e também a cópia de layout (sem
+    /// <see cref="ProfileEntry"/>: vira um perfil da WigiDash com o nome do arquivo). Arquivo inválido dá
+    /// <see cref="InvalidDataException"/> e nada muda.
+    /// </summary>
+    public DeviceProfile Import(string path)
+    {
+        var text = LayoutArchive.ReadLayoutText(path);
+        DeviceProfile? described = null;
+        if (LayoutArchive.ReadEntryText(path, ProfileEntry) is { } json)
+        {
+            try
+            {
+                described = JsonSerializer.Deserialize<DeviceProfile>(json, Json);
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        var name = described?.Name is { Length: > 0 } n ? n : System.IO.Path.GetFileNameWithoutExtension(path);
+        var form = described ?? new DeviceProfile { Kind = DeviceKind.WigiDash };
+        // Lê antes de gravar qualquer coisa: layout ruim não deixa perfil pela metade.
+        LayoutStore.Parse(text, form.CreateGrid());
+
+        lock (Gate)
+        {
+            var profiles = Load().ToList();
+            var profile = form with { Id = Guid.NewGuid(), Name = UniqueName(profiles, name), DeviceId = null };
+            var folder = DataDirectoryOf(profile);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(System.IO.Path.Combine(folder, "layout.json"), text);
+            LayoutArchive.ExtractInstances(path, System.IO.Path.Combine(folder, "instances"), LayoutStore.InstanceIdsOf(text));
+            profiles.Add(profile);
+            Save(profiles);
+            return profile;
+        }
+    }
+
+    /// <summary><paramref name="name"/>, ou com " (2)", " (3)"... se já houver um perfil com esse nome.</summary>
+    public static string UniqueName(IEnumerable<DeviceProfile> profiles, string name)
+    {
+        name = string.IsNullOrWhiteSpace(name) ? "Perfil" : name.Trim();
+        var names = profiles.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!names.Contains(name))
+            return name;
+        for (var i = 2; ; i++)
+            if (!names.Contains($"{name} ({i})"))
+                return $"{name} ({i})";
+    }
+
+    // Os dados de um perfil: layout, widgets conhecidos e as instâncias. Do Default (a raiz) não leva o resto da pasta.
+    private static void CopyData(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in new[] { "layout.json", "known-widgets.json" })
+        {
+            var source = System.IO.Path.Combine(from, file);
+            if (File.Exists(source))
+                File.Copy(source, System.IO.Path.Combine(to, file), overwrite: true);
+        }
+        var instances = System.IO.Path.Combine(from, "instances");
+        if (!Directory.Exists(instances))
+            return;
+        foreach (var file in Directory.GetFiles(instances, "*", SearchOption.AllDirectories))
+        {
+            if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var target = System.IO.Path.Combine(to, "instances", System.IO.Path.GetRelativePath(instances, file));
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
     }
 }
+
+/// <summary>Dispositivo que recebe um perfil: o id dele e a forma que o perfil ganha (tipo, tela, grade).</summary>
+public sealed record ProfileTarget(string DeviceId, DeviceKind Kind, int Width = 0, int Height = 0, int Columns = 0, int Rows = 0);

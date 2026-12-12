@@ -144,6 +144,22 @@ public sealed class RemoteScreenSource : IScreenSource, IAsyncDisposable
                 SetState(true, string.Empty);
                 _logger.LogInformation("Tela de {Host} conectada", _host);
                 await ReceiveAsync(socket, cancellationToken);
+                if ((int?)socket.CloseStatus == 4000)
+                {
+                    // Outro lugar abriu o mesmo link e ficou com ele: reconectar sozinho derrubaria o outro, sem fim.
+                    _socket = null;
+                    SetState(false, $"A tela de {_host} foi aberta em outra janela ou aparelho. Para voltar a mostrar aqui, " +
+                        "desligue e ligue esta janela em Conexões.");
+                    _logger.LogInformation("Tela de {Host} aberta em outro lugar; esta parou", _host);
+                    return;
+                }
+                if (socket.CloseStatus == WebSocketCloseStatus.InternalServerError && socket.CloseStatusDescription is { Length: > 0 } refused)
+                {
+                    _socket = null;
+                    SetState(false, $"{_host} recusou a conexão: {refused} Tentando de novo…");
+                    await Task.Delay(RetryDelay * 5, cancellationToken);
+                    continue;
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

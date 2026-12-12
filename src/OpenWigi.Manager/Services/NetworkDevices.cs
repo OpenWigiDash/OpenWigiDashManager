@@ -24,7 +24,8 @@ namespace OpenWigi.Manager.Services;
 
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
 /// <param name="Columns">Colunas da grade escolhidas em Conexões; 0 (com <paramref name="Rows"/>) = as que cabem na tela.</param>
-public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0);
+/// <param name="ShowWhenLocked">Com o PC bloqueado, continua mostrando o painel (sem toque) em vez da tela de bloqueio.</param>
+public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0, bool ShowWhenLocked = false);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -36,6 +37,10 @@ public sealed class NetworkDevices : IAsyncDisposable
     public const int DefaultPort = 47800;
 
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(33);
+
+    // Fechamento de quem perdeu o link para outra aba ou aparelho: a página para de reconectar sozinha (senão as duas
+    // abas se derrubam sem fim) e oferece "Usar aqui".
+    private const WebSocketCloseStatus ReplacedStatus = (WebSocketCloseStatus)4000;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private readonly AgentClient _agent;
@@ -55,7 +60,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         _primary = primary;
         _loggers = loggers;
         _logger = loggers.CreateLogger<NetworkDevices>();
-        _path = Path.Combine(primary.Options.DataDirectory, "network-devices.json");
+        _path = Path.Combine(ManagerPaths.Data, "network-devices.json");
         _pairings = Load();
     }
 
@@ -135,30 +140,56 @@ public sealed class NetworkDevices : IAsyncDisposable
         if (name.Length == 0)
             return;
         Session? session;
+        string oldName;
         lock (_gate)
         {
             var index = _pairings.FindIndex(p => p.Id == id);
             if (index < 0)
                 return;
+            oldName = _pairings[index].Name;
             _pairings[index] = _pairings[index] with { Name = name };
             Save();
             _sessions.TryGetValue(id, out session);
         }
-        var store = new ProfileStore(_primary.Options.DataDirectory);
-        var profiles = store.Load().ToList();
-        var deviceId = id.ToString("D");
-        var index2 = profiles.FindIndex(p => p.Kind == DeviceKind.Phone && string.Equals(p.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
-        if (index2 >= 0)
-        {
-            profiles[index2] = profiles[index2] with { Name = name };
-            store.Save(profiles);
-        }
+        ProfileLibrary.FollowDeviceRename(id.ToString("D"), oldName, name);
         if (session?.Host is { } host)
-            _agent.RegisterLocal(session.LocalKey, name, name, host);
+            _agent.RegisterLocal(session.LocalKey, name, session.ProfileName, host);
         Changed?.Invoke();
     }
 
     /// <summary>Muda a grade do aparelho (0 x 0 = automática). A conexão dele cai e volta sozinha já com a grade nova.</summary>
+    /// <summary>
+    /// O PC está bloqueado (ou a sessão deste usuário saiu do console): os aparelhos mostram a tela de bloqueio, ou o
+    /// painel sem toque se pediram (<see cref="NetworkPairing.ShowWhenLocked"/>). O App avisa pela troca de sessão do Windows.
+    /// </summary>
+    public bool Locked { get; private set; }
+
+    public void SetLocked(bool locked)
+    {
+        if (Locked == locked)
+            return;
+        Locked = locked;
+        _logger.LogInformation("Dispositivos na rede: PC {State}", locked ? "bloqueado" : "desbloqueado");
+        Changed?.Invoke();
+    }
+
+    /// <summary>Com o PC bloqueado, mostra o painel sem toque (true) ou a tela de bloqueio (false). Vale na hora.</summary>
+    public void SetShowWhenLocked(Guid id, bool show)
+    {
+        Session? session;
+        lock (_gate)
+        {
+            var index = _pairings.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return;
+            _pairings[index] = _pairings[index] with { ShowWhenLocked = show };
+            Save();
+            _sessions.TryGetValue(id, out session);
+        }
+        session?.SetShowWhenLocked(show);
+        Changed?.Invoke();
+    }
+
     public async Task SetGridAsync(Guid id, int columns, int rows)
     {
         Session? session;
@@ -171,6 +202,17 @@ public sealed class NetworkDevices : IAsyncDisposable
             Save();
             _sessions.Remove(id, out session);
         }
+        if (session is not null)
+            await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>O perfil do aparelho mudou: a conexão dele cai e volta sozinha já com o perfil novo.</summary>
+    public async Task ReloadAsync(Guid id)
+    {
+        Session? session;
+        lock (_gate)
+            _sessions.Remove(id, out session);
         if (session is not null)
             await session.CloseAsync();
         Changed?.Invoke();
@@ -346,7 +388,23 @@ public sealed class NetworkDevices : IAsyncDisposable
             KeepAliveInterval = TimeSpan.FromSeconds(20),
         });
 
-        var session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, cancellationToken);
+        Session session;
+        try
+        {
+            session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // O painel do aparelho não abriu: a página fica sabendo o porquê (e espera mais a cada tentativa), em vez de
+            // ver a conexão abrir e cair sem explicação.
+            _logger.LogError(ex, "Dispositivo na rede: o painel de {Name} não abriu", pairing.Name);
+            StartupLog.Write($"Dispositivo na rede: o painel de {pairing.Name} não abriu: {ex}");
+            var reason = $"O painel não abriu: {ex.Message}";
+            if (Encoding.UTF8.GetByteCount(reason) > 120)
+                reason = reason[..Math.Min(reason.Length, 40)] + "…";
+            await socket.CloseOutputAsync(WebSocketCloseStatus.InternalServerError, reason, cancellationToken);
+            return;
+        }
         Session? replaced;
         lock (_gate)
         {
@@ -355,7 +413,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
         // O mesmo aparelho abriu de novo (outra aba, ou voltou do bloqueio): a conexão velha sai.
         if (replaced is not null)
-            await replaced.CloseAsync();
+            await replaced.CloseAsync(ReplacedStatus, "Aberto em outra aba ou aparelho");
         Changed?.Invoke();
         try
         {
@@ -408,6 +466,8 @@ public sealed class NetworkDevices : IAsyncDisposable
         private readonly GestureRecognizer _gestures = new();
         private readonly Lock _touchGate = new();
         private readonly CancellationTokenSource _closing = new();
+        // Um envio por vez no WebSocket: os quadros do laço e o fechamento (que leva o motivo à página).
+        private readonly SemaphoreSlim _sendGate = new(1, 1);
         private (TouchContact Contact, int X, int Y)? _injected;
         private DashboardHost? _host;
         private int _closed;
@@ -426,38 +486,31 @@ public sealed class NetworkDevices : IAsyncDisposable
 
         public DashboardHost? Host => _host;
 
+        public string ProfileName { get; private set; } = string.Empty;
+
+        private volatile bool _showWhenLocked;
+        private string? _lockShown;
+
+        public void SetShowWhenLocked(bool show) => _showWhenLocked = show;
+
         public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
             CancellationToken cancellationToken)
         {
-            var store = new ProfileStore(owner._primary.Options.DataDirectory);
-            var profiles = store.Load().ToList();
+            var store = ManagerPaths.Profiles;
             var deviceId = pairing.Id.ToString("D");
-            if (ProfileStore.Match(profiles, DeviceKind.Phone, deviceId) is not { } profile)
-            {
-                profile = new DeviceProfile
-                {
-                    Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height,
-                    Columns = pairing.Columns, Rows = pairing.Rows,
-                };
-                profiles.Add(profile);
-                store.Save(profiles);
-            }
-            // A tela de lá mudou (girou, outra janela) ou a grade foi escolhida em Conexões: o perfil acompanha. Grade
-            // automática (0 x 0) sai do tamanho novo; a escolhida fica, com as células esticadas.
-            if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != pairing.Columns || profile.Rows != pairing.Rows
-                || profile.Name != pairing.Name)
-            {
-                var resized = profile with { Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows, Name = pairing.Name };
-                profiles[profiles.IndexOf(profile)] = resized;
-                store.Save(profiles);
-                profile = resized;
-            }
+            // Primeira vez: perfil vazio com o nome do aparelho. Depois acompanha a tela de lá (girou, outra janela) e a
+            // grade escolhida em Conexões: a automática (0 x 0) sai do tamanho novo, a escolhida fica, com as células
+            // esticadas. O nome do perfil é dele.
+            var profile = store.Resolve(deviceId,
+                _ => new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone },
+                p => p with { Kind = DeviceKind.Phone, Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows });
 
-            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen));
+            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen)) { _showWhenLocked = pairing.ShowWhenLocked };
             var options = store.OptionsFor(profile, owner._primary.Options with { SharedPlugins = owner._primary.Plugins });
             session._host = new DashboardHost(options, session._buffer, owner._loggers);
             await session._host.StartAsync(cancellationToken);
             await session._host.ActivateAsync(true, cancellationToken);
+            session.ProfileName = profile.Name;
             owner._agent.RegisterLocal(session.Key, pairing.Name, profile.Name, session._host);
             owner._logger.LogInformation("{Name} conectou pela rede ({Size})", pairing.Name, profile.Screen);
             return session;
@@ -472,9 +525,30 @@ public sealed class NetworkDevices : IAsyncDisposable
             {
                 while (_socket.State == WebSocketState.Open && await timer.WaitForNextTickAsync(linked.Token))
                 {
-                    PollTouch();
-                    if (_buffer.TakeDirty() is { } band)
-                        await SendAsync(band, linked.Token);
+                    var locked = _owner.Locked;
+                    PollTouch(locked);
+                    if (locked && !_showWhenLocked)
+                    {
+                        // Tela de bloqueio no lugar do painel: vai de novo só quando o minuto muda.
+                        var now = DateTime.Now;
+                        if (_lockShown != now.ToString("yyyyMMddHHmm", System.Globalization.CultureInfo.InvariantCulture))
+                        {
+                            _lockShown = now.ToString("yyyyMMddHHmm", System.Globalization.CultureInfo.InvariantCulture);
+                            var size = _buffer.Size;
+                            await SendAsync((0, size.Height, LockScreenRenderer.Render(size, now)), linked.Token);
+                        }
+                    }
+                    else
+                    {
+                        if (_lockShown is not null)
+                        {
+                            // Desbloqueou: o painel inteiro vai de novo por cima da tela de bloqueio.
+                            _lockShown = null;
+                            _buffer.MarkAllDirty();
+                        }
+                        if (_buffer.TakeDirty() is { } band)
+                            await SendAsync(band, linked.Token);
+                    }
                     if (receive.IsCompleted)
                         break;
                 }
@@ -493,7 +567,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
 
         // Cabeçalho de 8 bytes (linha do topo, linhas, largura e altura da tela, u16 little-endian) e as linhas em RGB565.
-        private Task SendAsync((int Top, int Rows, byte[] Pixels) band, CancellationToken cancellationToken)
+        private async Task SendAsync((int Top, int Rows, byte[] Pixels) band, CancellationToken cancellationToken)
         {
             var message = new byte[8 + band.Pixels.Length];
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(0), (ushort)band.Top);
@@ -501,7 +575,15 @@ public sealed class NetworkDevices : IAsyncDisposable
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(4), (ushort)_buffer.Size.Width);
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(6), (ushort)_buffer.Size.Height);
             band.Pixels.CopyTo(message, 8);
-            return _socket.SendAsync(message, WebSocketMessageType.Binary, true, cancellationToken);
+            await _sendGate.WaitAsync(cancellationToken);
+            try
+            {
+                await _socket.SendAsync(message, WebSocketMessageType.Binary, true, cancellationToken);
+            }
+            finally
+            {
+                _sendGate.Release();
+            }
         }
 
         // Toques em texto: "d x y" enquanto o dedo está na tela, "u x y" ao soltar, em pixels da tela de lá.
@@ -525,11 +607,17 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
 
         // Como a WigiDash virtual: o Down vale até chegar o Up, e o Up vale uma leitura só.
-        private void PollTouch()
+        private void PollTouch(bool locked)
         {
             TouchSample sample;
             lock (_touchGate)
             {
+                // PC bloqueado: toque nenhum chega aos widgets (nem com o painel à mostra).
+                if (locked)
+                {
+                    _injected = null;
+                    return;
+                }
                 sample = _injected is { } injected
                     ? new TouchSample(injected.Contact, injected.X, injected.Y, 0, false)
                     : new TouchSample(TouchContact.None, 0, 0, 0, false);
@@ -541,19 +629,36 @@ public sealed class NetworkDevices : IAsyncDisposable
                     _ = host.HandleGestureAsync(gesture, CancellationToken.None);
         }
 
-        public async Task CloseAsync()
+        public async Task CloseAsync(WebSocketCloseStatus status = WebSocketCloseStatus.NormalClosure, string? reason = null)
         {
             if (Interlocked.Exchange(ref _closed, 1) == 1)
                 return;
+            // O fechamento vai ANTES de cancelar os laços: cancelar um envio ou recebimento pendente aborta o WebSocket,
+            // e aí a página só via a conexão cair (1006), sem o motivo. Sem o 4000 ("aberto em outra aba") as duas abas
+            // reconectavam e se derrubavam sem fim.
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+            {
+                try
+                {
+                    await _sendGate.WaitAsync(timeout.Token);
+                    try
+                    {
+                        if (_socket.State == WebSocketState.Open)
+                            await _socket.CloseOutputAsync(status, reason, timeout.Token);
+                    }
+                    finally
+                    {
+                        _sendGate.Release();
+                    }
+                }
+                catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException or OperationCanceledException)
+                {
+                }
+            }
+            // A página responde o fechamento; o laço de recebimento vê e termina sozinho. Espera um pouco por isso.
+            for (var i = 0; i < 40 && _socket.State == WebSocketState.CloseSent; i++)
+                await Task.Delay(50);
             await _closing.CancelAsync();
-            try
-            {
-                if (_socket.State == WebSocketState.Open)
-                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
-            }
-            catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException)
-            {
-            }
             _owner._agent.UnregisterLocal(Key);
             if (_host is not null)
                 await _host.DisposeAsync();
@@ -623,23 +728,32 @@ function online() {
 }
 
 // Espera 1, 2, 4, 8 e depois 10 s entre as tentativas, com a barra andando até a próxima.
-function schedule() {
+function schedule(problem) {
   clearTimeout(retry); clearInterval(tick);
   tries++;
   const wait = Math.min(10, 2 ** Math.min(tries - 1, 3)) * 1000, start = Date.now();
   const hint = !navigator.onLine ? 'Este aparelho está sem rede.'
     : tries >= 4 ? 'O PC está ligado, com o OpenWigiDash aberto e na mesma rede? Se ele esqueceu este aparelho, pareie de novo.'
     : 'O PC pode estar reiniciando ou fora da rede.';
-  offline('Sem conexão com o PC', `Tentativa ${tries} · ${hint}`, tries >= 4 ? 'bad' : '');
+  if (problem) offline('O PC recusou a conexão', `Tentativa ${tries} · ${problem}`, 'bad');
+  else offline('Sem conexão com o PC', `Tentativa ${tries} · ${hint}`, tries >= 4 ? 'bad' : '');
   sr.disabled = false;
   sb.style.transition = 'none'; sb.style.width = '0';
   tick = setInterval(() => { sb.style.transition = 'width .25s linear'; sb.style.width = Math.min(100, (Date.now() - start) / wait * 100) + '%'; }, 250);
   retry = setTimeout(connect, wait);
 }
 
-sr.onclick = () => { clearTimeout(retry); clearInterval(tick); connect(); };
-addEventListener('online', () => { if (!opened) sr.onclick(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !opened) sr.onclick(); });
+// Outra aba ou aparelho abriu este link: esta para, sem reconectar sozinha, até a pessoa pedir.
+let isTaken = false;
+function taken() {
+  clearTimeout(retry); clearInterval(tick); retry = null; tries = 0; isTaken = true;
+  offline('Aberto em outra aba ou aparelho', 'Este link só mostra o painel num lugar por vez.', 'stop');
+  sr.textContent = 'Usar aqui'; sr.disabled = false; sb.style.width = '0';
+}
+
+sr.onclick = () => { clearTimeout(retry); clearInterval(tick); isTaken = false; sr.textContent = 'Tentar agora'; connect(); };
+addEventListener('online', () => { if (!opened && !isTaken) sr.onclick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !opened && !isTaken) sr.onclick(); });
 
 function size() {
   const r = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -655,8 +769,11 @@ function connect() {
   const [w, h] = size();
   ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(t)}&w=${w}&h=${h}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { opened = true; online(); };
+  // Só conta como conectado quando chega a primeira imagem: a conexão pode abrir e o PC recusar logo em seguida.
+  ws.onopen = () => { opened = true; };
+  let first = true;
   ws.onmessage = e => {
+    if (first) { first = false; online(); }
     const v = new DataView(e.data);
     const top = v.getUint16(0, true), rows = v.getUint16(2, true), W = v.getUint16(4, true), H = v.getUint16(6, true);
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -670,12 +787,14 @@ function connect() {
     }
     g.putImageData(d, 0, top);
   };
-  ws.onclose = () => {
+  ws.onclose = e => {
     const wasOpen = opened;
     opened = false;
     if (down) down = false;
-    if (adjusting && wasOpen) { connect(); return; }
-    if (!retry) schedule();
+    if (adjusting && wasOpen && !first) { connect(); return; }
+    adjusting = false;
+    if (e.code === 4000) { taken(); return; }
+    if (!retry) schedule(e.code === 1011 && e.reason ? e.reason : null);
   };
 }
 
