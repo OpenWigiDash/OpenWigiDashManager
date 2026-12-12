@@ -110,8 +110,9 @@
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
             O outro aparelho abre uma página no navegador, sem instalar nada (um PC com o OpenWigiDash instalado também
             pode usar o link em "Este PC exibe"). A grade sai do tamanho da tela de lá. Só entra quem tem o código do
-            pareamento. A conexão não é criptografada: use em rede de casa. Na primeira vez o Windows pode perguntar se o
-            OpenWigiDash pode usar a rede; permita nas redes privadas.
+            pareamento. A conexão não é criptografada: use em rede de casa. Quem atende a porta @Network.Port é o serviço
+            OpenWigiDash (o instalador já libera ela no Firewall do Windows, só para a rede local); ele entrega cada
+            aparelho ao OpenWigiDash de quem pareou, então outros usuários deste PC também podem ter os deles.
         </MudText>
         @if (Network.Error is { } error)
         {

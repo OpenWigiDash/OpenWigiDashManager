@@ -129,3 +129,17 @@ public sealed record SetExtraVirtualDevices(int Count) : IpcMessage
 {
     public const int Max = 4;
 }
+
+// Aparelhos na rede
+
+/// <summary>
+/// Agente -> serviço: o servidor dos aparelhos na rede deste usuário (navegador e outro PC) está em
+/// <c>127.0.0.1:<paramref name="Port"/></c>, e estes são os links dele (SHA-256 do código, em hexadecimal). O serviço
+/// atende a porta da rede para todos os usuários e repassa cada conexão ao manager dono do link. Port 0 = parou.
+/// </summary>
+public sealed record NetworkEndpoint(int Port, IReadOnlyList<string> TokenHashes) : IpcMessage;
+
+/// <summary>
+/// Serviço -> agente: a porta da rede que o serviço atende (a que vai no link e no QR), ou o motivo de não atender.
+/// </summary>
+public sealed record NetworkGatewayStatus(bool Listening, int Port, string? Error) : IpcMessage;
