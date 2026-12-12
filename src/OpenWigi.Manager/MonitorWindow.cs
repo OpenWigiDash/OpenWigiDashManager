@@ -26,11 +26,11 @@ namespace OpenWigi.Manager;
 /// </remarks>
 public sealed class MonitorWindow : Window
 {
-    private readonly IScreenSource _source;
+    private IScreenSource _source;
     private readonly ManagerSettings _settings;
     private readonly Guid _id;
     private readonly MenuItem[] _layerItems;
-    private readonly WriteableBitmap _bitmap;
+    private WriteableBitmap _bitmap;
     private readonly Image _image;
     private readonly TextBlock _status;
     private readonly Border _editFrame;
@@ -356,7 +356,31 @@ public sealed class MonitorWindow : Window
         if (_source.Pixels is not { } pixels || pixels.Length < _source.Size.Width * _source.Size.Height * 2)
             return;
         var size = _source.Size;
-        Dispatcher.BeginInvoke(() => _bitmap.WritePixels(new Int32Rect(0, 0, size.Width, size.Height), pixels, size.Width * 2, 0));
+        Dispatcher.BeginInvoke(() =>
+        {
+            // Painel trocado por um de outro tamanho (ver SetSource): a imagem nova entra só quando chega, sem piscar.
+            if (_bitmap.PixelWidth != size.Width || _bitmap.PixelHeight != size.Height)
+            {
+                _bitmap = new WriteableBitmap(size.Width, size.Height, 96, 96, PixelFormats.Bgr565, null);
+                _image.Source = _bitmap;
+            }
+            _bitmap.WritePixels(new Int32Rect(0, 0, size.Width, size.Height), pixels, size.Width * 2, 0);
+        });
+    }
+
+    /// <summary>
+    /// Troca o painel que a janela mostra (o mesmo dispositivo com outro tamanho de grade) sem fechar a janela: a última
+    /// imagem fica até a nova chegar. Chame na thread da UI.
+    /// </summary>
+    public void SetSource(IScreenSource source)
+    {
+        _source.PixelsChanged -= OnPreview;
+        _source.Changed -= OnStatus;
+        _source = source;
+        _source.PixelsChanged += OnPreview;
+        _source.Changed += OnStatus;
+        OnPreview();
+        OnStatus();
     }
 
     // Sem a tela (outra sessão, aparelho desligado, sem serviço) a última imagem fica, com o motivo por cima.
