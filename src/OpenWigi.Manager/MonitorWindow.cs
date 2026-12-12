@@ -34,6 +34,10 @@ public sealed class MonitorWindow : Window
     private readonly Image _image;
     private readonly TextBlock _status;
     private readonly Border _editFrame;
+    private readonly Border _ctrlFrame;
+    private readonly DispatcherTimer _ctrlWatch;
+    private bool _ctrlMode;
+    private bool _dragging;
     private IntPtr _hwnd;
     private bool _pressed;
     private bool _editing;
@@ -111,10 +115,53 @@ public sealed class MonitorWindow : Window
             Visibility = Visibility.Collapsed,
         };
 
+        // Com o Ctrl apertado e o mouse em cima: a mesma borda acesa do modo de edição e a cruz de mover no meio, para
+        // mostrar que o clique agora arrasta (e a roda muda o tamanho) em vez de tocar.
+        var accent = Color.FromRgb(0x5B, 0x8D, 0xEF);
+        var cross = new TextBlock
+        {
+            Text = "\uE7C2",
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 40,
+            Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var crossHint = new TextBlock
+        {
+            Text = "Arraste para mover · roda do mouse: tamanho",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xCB, 0xD3)),
+            FontSize = 12,
+            Margin = new Thickness(0, 6, 0, 0),
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var crossPanel = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x12, 0x13, 0x18)),
+            Margin = new Thickness(12),
+        };
+        crossPanel.Children.Add(new Border { Padding = new Thickness(16, 12, 16, 10), Child = new StackPanel { Children = { cross, crossHint } } });
+        _ctrlFrame = new Border
+        {
+            BorderBrush = new SolidColorBrush(accent),
+            BorderThickness = new Thickness(3),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, accent.R, accent.G, accent.B)),
+            Child = crossPanel,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        _ctrlWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _ctrlWatch.Tick += (_, _) => UpdateCtrlMode();
+
         var root = new Grid();
         root.Children.Add(_image);
         root.Children.Add(_status);
         root.Children.Add(_editFrame);
+        root.Children.Add(_ctrlFrame);
+        root.MouseEnter += (_, _) => { _ctrlWatch.Start(); UpdateCtrlMode(); };
+        root.MouseLeave += (_, _) => UpdateCtrlMode();
         Content = root;
 
         root.MouseLeftButtonDown += OnPress;
@@ -209,6 +256,7 @@ public sealed class MonitorWindow : Window
         _source.Changed += OnStatus;
         Closed += (_, _) =>
         {
+            _ctrlWatch.Stop();
             _source.PixelsChanged -= OnPreview;
             _source.Changed -= OnStatus;
         };
@@ -230,6 +278,22 @@ public sealed class MonitorWindow : Window
 
     // A janela não pega o foco (WS_EX_NOACTIVATE), então o estado do teclado vem direto do Windows, não do WPF.
     private static bool CtrlDown() => (GetAsyncKeyState(VkControl) & 0x8000) != 0;
+
+    // Liga e desliga a borda acesa e a cruz do Ctrl. A janela não tem o foco, então o Ctrl é lido do Windows a cada 60 ms
+    // enquanto o mouse está em cima (ou arrastando); fora disso o relógio para.
+    private void UpdateCtrlMode()
+    {
+        var hovering = IsMouseOver || _dragging;
+        var on = !_editing && hovering && CtrlDown();
+        if (!hovering && !on)
+            _ctrlWatch.Stop();
+        if (on == _ctrlMode)
+            return;
+        _ctrlMode = on;
+        _ctrlFrame.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        _image.Cursor = on || _editing ? Cursors.SizeAll : Cursors.Hand;
+        Mouse.UpdateCursor();
+    }
 
     private void OnWheel(object sender, MouseWheelEventArgs e)
     {
@@ -409,7 +473,16 @@ public sealed class MonitorWindow : Window
         if (_editing || CtrlDown())
         {
             // DragMove entra no laço de mover do Windows, que termina com WM_EXITSIZEMOVE (onde o lugar é gravado).
-            DragMove();
+            _dragging = true;
+            try
+            {
+                DragMove();
+            }
+            finally
+            {
+                _dragging = false;
+                UpdateCtrlMode();
+            }
             return;
         }
         _pressed = true;
