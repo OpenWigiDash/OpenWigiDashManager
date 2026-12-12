@@ -357,6 +357,10 @@
                 <MudSelectItem Value="MonitorLayer.Normal">Como uma janela comum</MudSelectItem>
                 <MudSelectItem Value="MonitorLayer.Bottom">Atrás de todas</MudSelectItem>
             </MudSelect>
+            <MudSwitch T="bool" Value="window.Framed" ValueChanged="on => Settings.SaveScreenWindow(window with { Framed = on })"
+                       Color="Color.Primary" Disabled="@(!window.Enabled)">
+                Borda da janela
+            </MudSwitch>
             <MudButton Size="Size.Small" Variant="@(editing ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.OpenWith" Disabled="@(!window.Enabled)"
                        OnClick="() => Settings.EditingScreenWindow = editing ? null : (Guid?)window.Id">

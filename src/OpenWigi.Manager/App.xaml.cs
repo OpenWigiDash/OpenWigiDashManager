@@ -605,7 +605,7 @@ public partial class App : System.Windows.Application
     {
         if (!_screens.Remove(id, out var open))
             return;
-        open.Window.Close();
+        open.Window.CloseFromApp();
         await DisposeSourceAsync(open.Source);
     }
 

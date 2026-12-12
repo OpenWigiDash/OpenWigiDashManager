@@ -136,6 +136,13 @@ public sealed class MonitorWindow : Window
         var move = new MenuItem { Header = "Mover e ajustar", Icon = Glyph("\uE7C2") };
         move.Click += (_, _) => _settings.EditingScreenWindow = _editing ? null : _id;
         menu.Items.Add(move);
+        var frame = new MenuItem { Header = "Mostrar borda da janela", Icon = Glyph("\uE737"), IsCheckable = false };
+        frame.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Framed = !window.Framed });
+        };
+        menu.Items.Add(frame);
         var layer = new MenuItem { Header = "Camada", Icon = Glyph("\uE81E") };
         _layerItems =
         [
@@ -174,6 +181,7 @@ public sealed class MonitorWindow : Window
         menu.Opened += (_, _) =>
         {
             move.Header = _editing ? "Concluir mover e ajustar" : "Mover e ajustar";
+            frame.IsChecked = _framed;
             foreach (var item in _layerItems)
                 item.IsChecked = (MonitorLayer)item.Tag == _layer;
         };
@@ -250,6 +258,7 @@ public sealed class MonitorWindow : Window
         EnsureHandle();
         _layer = options.Layer;
         Topmost = _layer == MonitorLayer.Topmost;
+        _framed = options.Framed;
         SetEditing(editing);
         Place(options.Placement);
         if (_layer == MonitorLayer.Bottom)
@@ -316,7 +325,15 @@ public sealed class MonitorWindow : Window
         _editing = editing;
         _editFrame.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         _image.Cursor = editing ? Cursors.SizeAll : Cursors.Hand;
+        if (_framed)
+        {
+            // Com a borda do Windows (como a prévia): barra de título para arrastar, bordas para mudar o tamanho e o X.
+            ClearValue(WindowChrome.WindowChromeProperty);
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            return;
+        }
         // Sem moldura do Windows: a borda de redimensionar só existe no modo de edição.
+        WindowStyle = WindowStyle.None;
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 0,
@@ -324,6 +341,28 @@ public sealed class MonitorWindow : Window
             ResizeBorderThickness = new Thickness(editing ? 8 : 0),
             UseAeroCaptionButtons = false,
         });
+    }
+
+    private bool _framed;
+    private bool _closingByApp;
+
+    /// <summary>Fecha a janela de vez (o manager tirou a janela ou está saindo).</summary>
+    public void CloseFromApp()
+    {
+        _closingByApp = true;
+        Close();
+    }
+
+    // O X da borda faz o mesmo que "Fechar esta janela" no menu: desliga a janela em Conexões, e o manager fecha.
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_closingByApp)
+        {
+            e.Cancel = true;
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Enabled = false });
+        }
+        base.OnClosing(e);
     }
 
     private void EnsureHandle()
