@@ -143,6 +143,13 @@ public sealed class MonitorWindow : Window
                 _settings.SaveScreenWindow(window with { Framed = !window.Framed });
         };
         menu.Items.Add(frame);
+        var rounded = new MenuItem { Header = "Cantos arredondados", Icon = Glyph("\uE71A"), IsCheckable = false };
+        rounded.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Rounded = !window.Rounded });
+        };
+        menu.Items.Add(rounded);
         var layer = new MenuItem { Header = "Camada", Icon = Glyph("\uE81E") };
         _layerItems =
         [
@@ -182,6 +189,7 @@ public sealed class MonitorWindow : Window
         {
             move.Header = _editing ? "Concluir mover e ajustar" : "Mover e ajustar";
             frame.IsChecked = _framed;
+            rounded.IsChecked = _rounded;
             foreach (var item in _layerItems)
                 item.IsChecked = (MonitorLayer)item.Tag == _layer;
         };
@@ -259,7 +267,9 @@ public sealed class MonitorWindow : Window
         _layer = options.Layer;
         Topmost = _layer == MonitorLayer.Topmost;
         _framed = options.Framed;
+        _rounded = options.Rounded;
         SetEditing(editing);
+        ApplyCorners();
         Place(options.Placement);
         if (_layer == MonitorLayer.Bottom)
             SetWindowPos(_hwnd, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
@@ -344,7 +354,24 @@ public sealed class MonitorWindow : Window
     }
 
     private bool _framed;
+    private bool _rounded;
     private bool _closingByApp;
+
+    // Cantos arredondados pelo próprio Windows 11 (DWM), como nas janelas comuns; no Windows 10 não há como, fica reto.
+    private void ApplyCorners()
+    {
+        if (_hwnd == IntPtr.Zero)
+            return;
+        var preference = _rounded ? DwmCornerRound : DwmCornerDoNotRound;
+        _ = DwmSetWindowAttribute(_hwnd, DwmaWindowCornerPreference, ref preference, sizeof(int));
+    }
+
+    private const int DwmaWindowCornerPreference = 33;
+    private const int DwmCornerDoNotRound = 1;
+    private const int DwmCornerRound = 2;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     /// <summary>Fecha a janela de vez (o manager tirou a janela ou está saindo).</summary>
     public void CloseFromApp()
