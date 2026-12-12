@@ -168,6 +168,11 @@ um WebSocket (`/ws?t=&w=&h=`).
 - **Segurança:** sem o código, o servidor recusa. Esquecer o aparelho invalida o código. A conexão é HTTP sem
   criptografia: é para a rede de casa.
 
+- **PC bloqueado:** com a sessão bloqueada (ou fora do console, na troca de usuário), cada aparelho na rede, seja
+  navegador ou outro PC pelo manager, mostra a tela de bloqueio (relógio, data, cadeado; `LockScreenRenderer`) e os
+  toques são descartados, como na WigiDash. Em Conexões, "Com o PC bloqueado, continuar mostrando o painel (sem toque)"
+  (`NetworkPairing.ShowWhenLocked`) deixa o painel à mostra, ainda sem toque. O App avisa pelo `SessionSwitch` do Windows.
+
 ## Ainda não
 
 A central de ações e gatilhos (fase 7) só registra em log, e a tela de configurações em Razor chega na

@@ -24,7 +24,8 @@ namespace OpenWigi.Manager.Services;
 
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
 /// <param name="Columns">Colunas da grade escolhidas em Conexões; 0 (com <paramref name="Rows"/>) = as que cabem na tela.</param>
-public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0);
+/// <param name="ShowWhenLocked">Com o PC bloqueado, continua mostrando o painel (sem toque) em vez da tela de bloqueio.</param>
+public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0, bool ShowWhenLocked = false);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -153,6 +154,38 @@ public sealed class NetworkDevices : IAsyncDisposable
     }
 
     /// <summary>Muda a grade do aparelho (0 x 0 = automática). A conexão dele cai e volta sozinha já com a grade nova.</summary>
+    /// <summary>
+    /// O PC está bloqueado (ou a sessão deste usuário saiu do console): os aparelhos mostram a tela de bloqueio, ou o
+    /// painel sem toque se pediram (<see cref="NetworkPairing.ShowWhenLocked"/>). O App avisa pela troca de sessão do Windows.
+    /// </summary>
+    public bool Locked { get; private set; }
+
+    public void SetLocked(bool locked)
+    {
+        if (Locked == locked)
+            return;
+        Locked = locked;
+        _logger.LogInformation("Dispositivos na rede: PC {State}", locked ? "bloqueado" : "desbloqueado");
+        Changed?.Invoke();
+    }
+
+    /// <summary>Com o PC bloqueado, mostra o painel sem toque (true) ou a tela de bloqueio (false). Vale na hora.</summary>
+    public void SetShowWhenLocked(Guid id, bool show)
+    {
+        Session? session;
+        lock (_gate)
+        {
+            var index = _pairings.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return;
+            _pairings[index] = _pairings[index] with { ShowWhenLocked = show };
+            Save();
+            _sessions.TryGetValue(id, out session);
+        }
+        session?.SetShowWhenLocked(show);
+        Changed?.Invoke();
+    }
+
     public async Task SetGridAsync(Guid id, int columns, int rows)
     {
         Session? session;
@@ -449,6 +482,11 @@ public sealed class NetworkDevices : IAsyncDisposable
 
         public string ProfileName { get; private set; } = string.Empty;
 
+        private volatile bool _showWhenLocked;
+        private string? _lockShown;
+
+        public void SetShowWhenLocked(bool show) => _showWhenLocked = show;
+
         public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
             CancellationToken cancellationToken)
         {
@@ -461,7 +499,7 @@ public sealed class NetworkDevices : IAsyncDisposable
                 _ => new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone },
                 p => p with { Kind = DeviceKind.Phone, Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows });
 
-            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen));
+            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen)) { _showWhenLocked = pairing.ShowWhenLocked };
             var options = store.OptionsFor(profile, owner._primary.Options with { SharedPlugins = owner._primary.Plugins });
             session._host = new DashboardHost(options, session._buffer, owner._loggers);
             await session._host.StartAsync(cancellationToken);
@@ -481,9 +519,30 @@ public sealed class NetworkDevices : IAsyncDisposable
             {
                 while (_socket.State == WebSocketState.Open && await timer.WaitForNextTickAsync(linked.Token))
                 {
-                    PollTouch();
-                    if (_buffer.TakeDirty() is { } band)
-                        await SendAsync(band, linked.Token);
+                    var locked = _owner.Locked;
+                    PollTouch(locked);
+                    if (locked && !_showWhenLocked)
+                    {
+                        // Tela de bloqueio no lugar do painel: vai de novo só quando o minuto muda.
+                        var now = DateTime.Now;
+                        if (_lockShown != now.ToString("yyyyMMddHHmm", System.Globalization.CultureInfo.InvariantCulture))
+                        {
+                            _lockShown = now.ToString("yyyyMMddHHmm", System.Globalization.CultureInfo.InvariantCulture);
+                            var size = _buffer.Size;
+                            await SendAsync((0, size.Height, LockScreenRenderer.Render(size, now)), linked.Token);
+                        }
+                    }
+                    else
+                    {
+                        if (_lockShown is not null)
+                        {
+                            // Desbloqueou: o painel inteiro vai de novo por cima da tela de bloqueio.
+                            _lockShown = null;
+                            _buffer.MarkAllDirty();
+                        }
+                        if (_buffer.TakeDirty() is { } band)
+                            await SendAsync(band, linked.Token);
+                    }
                     if (receive.IsCompleted)
                         break;
                 }
@@ -534,11 +593,17 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
 
         // Como a WigiDash virtual: o Down vale até chegar o Up, e o Up vale uma leitura só.
-        private void PollTouch()
+        private void PollTouch(bool locked)
         {
             TouchSample sample;
             lock (_touchGate)
             {
+                // PC bloqueado: toque nenhum chega aos widgets (nem com o painel à mostra).
+                if (locked)
+                {
+                    _injected = null;
+                    return;
+                }
                 sample = _injected is { } injected
                     ? new TouchSample(injected.Contact, injected.X, injected.Y, 0, false)
                     : new TouchSample(TouchContact.None, 0, 0, 0, false);
