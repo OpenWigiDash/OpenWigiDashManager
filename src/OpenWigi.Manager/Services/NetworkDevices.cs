@@ -37,6 +37,10 @@ public sealed class NetworkDevices : IAsyncDisposable
     public const int DefaultPort = 47800;
 
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(33);
+
+    // Fechamento de quem perdeu o link para outra aba ou aparelho: a página para de reconectar sozinha (senão as duas
+    // abas se derrubam sem fim) e oferece "Usar aqui".
+    private const WebSocketCloseStatus ReplacedStatus = (WebSocketCloseStatus)4000;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private readonly AgentClient _agent;
@@ -409,7 +413,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
         // O mesmo aparelho abriu de novo (outra aba, ou voltou do bloqueio): a conexão velha sai.
         if (replaced is not null)
-            await replaced.CloseAsync();
+            await replaced.CloseAsync(ReplacedStatus, "Aberto em outra aba ou aparelho");
         Changed?.Invoke();
         try
         {
@@ -615,7 +619,7 @@ public sealed class NetworkDevices : IAsyncDisposable
                     _ = host.HandleGestureAsync(gesture, CancellationToken.None);
         }
 
-        public async Task CloseAsync()
+        public async Task CloseAsync(WebSocketCloseStatus status = WebSocketCloseStatus.NormalClosure, string? reason = null)
         {
             if (Interlocked.Exchange(ref _closed, 1) == 1)
                 return;
@@ -623,7 +627,7 @@ public sealed class NetworkDevices : IAsyncDisposable
             try
             {
                 if (_socket.State == WebSocketState.Open)
-                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+                    await _socket.CloseOutputAsync(status, reason, CancellationToken.None);
             }
             catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException)
             {
@@ -712,9 +716,17 @@ function schedule(problem) {
   retry = setTimeout(connect, wait);
 }
 
-sr.onclick = () => { clearTimeout(retry); clearInterval(tick); connect(); };
-addEventListener('online', () => { if (!opened) sr.onclick(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !opened) sr.onclick(); });
+// Outra aba ou aparelho abriu este link: esta para, sem reconectar sozinha, até a pessoa pedir.
+let isTaken = false;
+function taken() {
+  clearTimeout(retry); clearInterval(tick); retry = null; tries = 0; isTaken = true;
+  offline('Aberto em outra aba ou aparelho', 'Este link só mostra o painel num lugar por vez.', 'stop');
+  sr.textContent = 'Usar aqui'; sr.disabled = false; sb.style.width = '0';
+}
+
+sr.onclick = () => { clearTimeout(retry); clearInterval(tick); isTaken = false; sr.textContent = 'Tentar agora'; connect(); };
+addEventListener('online', () => { if (!opened && !isTaken) sr.onclick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !opened && !isTaken) sr.onclick(); });
 
 function size() {
   const r = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -754,6 +766,7 @@ function connect() {
     if (down) down = false;
     if (adjusting && wasOpen && !first) { connect(); return; }
     adjusting = false;
+    if (e.code === 4000) { taken(); return; }
     if (!retry) schedule(e.code === 1011 && e.reason ? e.reason : null);
   };
 }
