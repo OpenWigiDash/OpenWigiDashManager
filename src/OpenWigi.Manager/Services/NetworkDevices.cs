@@ -466,6 +466,8 @@ public sealed class NetworkDevices : IAsyncDisposable
         private readonly GestureRecognizer _gestures = new();
         private readonly Lock _touchGate = new();
         private readonly CancellationTokenSource _closing = new();
+        // Um envio por vez no WebSocket: os quadros do laço e o fechamento (que leva o motivo à página).
+        private readonly SemaphoreSlim _sendGate = new(1, 1);
         private (TouchContact Contact, int X, int Y)? _injected;
         private DashboardHost? _host;
         private int _closed;
@@ -565,7 +567,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
 
         // Cabeçalho de 8 bytes (linha do topo, linhas, largura e altura da tela, u16 little-endian) e as linhas em RGB565.
-        private Task SendAsync((int Top, int Rows, byte[] Pixels) band, CancellationToken cancellationToken)
+        private async Task SendAsync((int Top, int Rows, byte[] Pixels) band, CancellationToken cancellationToken)
         {
             var message = new byte[8 + band.Pixels.Length];
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(0), (ushort)band.Top);
@@ -573,7 +575,15 @@ public sealed class NetworkDevices : IAsyncDisposable
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(4), (ushort)_buffer.Size.Width);
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(6), (ushort)_buffer.Size.Height);
             band.Pixels.CopyTo(message, 8);
-            return _socket.SendAsync(message, WebSocketMessageType.Binary, true, cancellationToken);
+            await _sendGate.WaitAsync(cancellationToken);
+            try
+            {
+                await _socket.SendAsync(message, WebSocketMessageType.Binary, true, cancellationToken);
+            }
+            finally
+            {
+                _sendGate.Release();
+            }
         }
 
         // Toques em texto: "d x y" enquanto o dedo está na tela, "u x y" ao soltar, em pixels da tela de lá.
@@ -623,15 +633,32 @@ public sealed class NetworkDevices : IAsyncDisposable
         {
             if (Interlocked.Exchange(ref _closed, 1) == 1)
                 return;
+            // O fechamento vai ANTES de cancelar os laços: cancelar um envio ou recebimento pendente aborta o WebSocket,
+            // e aí a página só via a conexão cair (1006), sem o motivo. Sem o 4000 ("aberto em outra aba") as duas abas
+            // reconectavam e se derrubavam sem fim.
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+            {
+                try
+                {
+                    await _sendGate.WaitAsync(timeout.Token);
+                    try
+                    {
+                        if (_socket.State == WebSocketState.Open)
+                            await _socket.CloseOutputAsync(status, reason, timeout.Token);
+                    }
+                    finally
+                    {
+                        _sendGate.Release();
+                    }
+                }
+                catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException or OperationCanceledException)
+                {
+                }
+            }
+            // A página responde o fechamento; o laço de recebimento vê e termina sozinho. Espera um pouco por isso.
+            for (var i = 0; i < 40 && _socket.State == WebSocketState.CloseSent; i++)
+                await Task.Delay(50);
             await _closing.CancelAsync();
-            try
-            {
-                if (_socket.State == WebSocketState.Open)
-                    await _socket.CloseOutputAsync(status, reason, CancellationToken.None);
-            }
-            catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException)
-            {
-            }
             _owner._agent.UnregisterLocal(Key);
             if (_host is not null)
                 await _host.DisposeAsync();
