@@ -10,7 +10,7 @@ namespace OpenWigi.Service.Agents;
 /// Aceita agentes no pipe <see cref="IpcConnection.PipeName"/>. Só usuários autenticados desta
 /// máquina conectam; acesso pela rede é negado.
 /// </summary>
-public sealed class AgentServer(DeviceFleet broker, TimeProvider time, ILogger<AgentServer> logger) : BackgroundService
+public sealed class AgentServer(DeviceFleet broker, NetworkGateway gateway, TimeProvider time, ILogger<AgentServer> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -65,9 +65,15 @@ public sealed class AgentServer(DeviceFleet broker, TimeProvider time, ILogger<A
             }
             broker.Handle(agent, hello);
             await broker.RegisterAsync(agent, stoppingToken);
+            await gateway.AttachAsync(agent, stoppingToken);
 
             while (await connection.ReceiveAsync(stoppingToken) is { } message)
-                broker.Handle(agent, message);
+            {
+                if (message is NetworkEndpoint endpoint)
+                    gateway.Register(agent, endpoint);
+                else
+                    broker.Handle(agent, message);
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException)
         {
@@ -78,6 +84,7 @@ public sealed class AgentServer(DeviceFleet broker, TimeProvider time, ILogger<A
         }
         finally
         {
+            gateway.Detach(agent);
             await broker.UnregisterAsync(agent, CancellationToken.None);
         }
     }

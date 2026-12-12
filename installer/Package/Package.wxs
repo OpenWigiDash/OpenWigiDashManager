@@ -10,7 +10,8 @@
   não saem na desinstalação.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
 
   <Package Name="OpenWigiDash"
            Manufacturer="Victor Perez"
@@ -88,6 +89,12 @@
              registro que sobrou de uma desinstalação) é parado e removido antes do InstallServices, e o
              instalador registra o seu no lugar. No upgrade o antigo já saiu com a versão anterior. -->
         <ServiceControl Id="ReplaceExistingService" Name="OpenWigiDash" Stop="install" Remove="install" Wait="yes" />
+        <!-- Aparelhos na rede (navegador e OpenWigiDash de outro PC): o serviço atende a porta 47800 para todos os
+             usuários e repassa cada conexão ao manager dono do link. Serviço não mostra a pergunta do Firewall,
+             então a regra vem daqui, só para a rede local. -->
+        <fw:FirewallException Id="NetworkDevicesPort" Name="OpenWigiDash - aparelhos na rede"
+                              Description="Celular, tablet ou outro PC mostrando um dispositivo do OpenWigiDash."
+                              Program="[#OpenWigiServiceExe]" Port="47800" Protocol="tcp" Scope="localSubnet" />
         <!-- Origem do Log de Eventos que o serviço usa (Program.cs); criar exige admin. -->
         <util:EventSource Name="OpenWigiDash" Log="Application"
                           EventMessageFile="[WindowsFolder]Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll" />

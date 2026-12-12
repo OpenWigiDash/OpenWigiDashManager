@@ -248,6 +248,26 @@ public sealed class AgentClient : IAsyncDisposable
 
     public Task SetShowSessionsOnServiceScreenAsync(bool show) => SendAsync(new ServiceScreenSettings(show));
 
+    private NetworkEndpoint? _networkEndpoint;
+
+    /// <summary>
+    /// A porta da rede que o serviço atende para todos os usuários (a do link e do QR), ou por que não atende. null =
+    /// sem serviço.
+    /// </summary>
+    public NetworkGatewayStatus? NetworkGateway { get; private set; }
+
+    public event Action? NetworkGatewayChanged;
+
+    /// <summary>
+    /// Conta ao serviço onde este manager serve os aparelhos na rede (porta do loopback, 0 = parou) e os links dele.
+    /// Vai de novo sozinho a cada reconexão com o serviço.
+    /// </summary>
+    public Task SetNetworkEndpointAsync(NetworkEndpoint endpoint)
+    {
+        _networkEndpoint = endpoint;
+        return SendAsync(endpoint);
+    }
+
     public Task TouchAsync(TouchContact contact, int x, int y) =>
         Status == AgentStatus.Owner ? SendAsync(new EmulatedTouch(contact, x, y)) : Task.CompletedTask;
 
@@ -289,6 +309,11 @@ public sealed class AgentClient : IAsyncDisposable
 
             _connection = null;
             ShowSessionsOnServiceScreen = null;
+            if (NetworkGateway is not null)
+            {
+                NetworkGateway = null;
+                NetworkGatewayChanged?.Invoke();
+            }
             Devices = [];
             await SyncExtrasAsync(CancellationToken.None);
             if (Primary.IsActive)
@@ -314,6 +339,8 @@ public sealed class AgentClient : IAsyncDisposable
         await connection.SendAsync(new SubscribePreview(true), cancellationToken);
         await connection.SendAsync(await AccountProfile.LoadAsync(_logger), cancellationToken);
         _connection = connection;
+        if (_networkEndpoint is { Port: > 0 } endpoint)
+            await connection.SendAsync(endpoint, cancellationToken);
 
         while (await connection.ReceiveAsync(cancellationToken) is { } message)
         {
@@ -357,6 +384,10 @@ public sealed class AgentClient : IAsyncDisposable
                 case ServiceScreenSettings screen:
                     ShowSessionsOnServiceScreen = screen.ShowSessions;
                     Changed?.Invoke();
+                    break;
+                case NetworkGatewayStatus gateway:
+                    NetworkGateway = gateway;
+                    NetworkGatewayChanged?.Invoke();
                     break;
                 case TurnOffMonitors:
                     if (MonitorPower.TurnOff())
