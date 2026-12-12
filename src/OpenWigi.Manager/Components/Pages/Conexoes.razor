@@ -399,6 +399,9 @@
                 <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="() => Forget(p)">Esquecer</MudButton>
             </MudStack>
             <ProfilePicker Device='@(ProfileDeviceOf(p.Id.ToString("D")))' />
+            <MudSwitch T="bool" Value="p.ShowWhenLocked" ValueChanged="on => Network.SetShowWhenLocked(p.Id, on)" Color="Color.Primary" Class="mt-1">
+                Com o PC bloqueado, continuar mostrando o painel (sem toque)
+            </MudSwitch>
             @(GridControls("n-" + p.Id.ToString("N"), p.Columns, p.Rows, (c, r) => Network.SetGridAsync(p.Id, c, r)))
             </MudPaper>
         }

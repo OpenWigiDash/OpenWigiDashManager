@@ -128,6 +128,7 @@ public partial class App : System.Windows.Application
             route => ShowMainWindow(route));
         settings.ScreenWindowsChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMonitorWindow));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         UpdateMonitorWindow();
         _services.GetRequiredService<AppUpdates>().ExitRequested += () => Dispatcher.BeginInvoke(new Action(ExitApp));
         _services.GetRequiredService<AppUpdates>().Found += release => Dispatcher.BeginInvoke(new Action(() =>
@@ -615,6 +616,25 @@ public partial class App : System.Windows.Application
             await CloseScreenAsync(id);
     }
 
+    // PC bloqueado, ou esta sessão saiu do console (troca de usuário): os aparelhos na rede mostram a tela de bloqueio e
+    // param de aceitar toque, como a WigiDash.
+    private void OnSessionSwitch(object? sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        var network = _services?.GetService(typeof(NetworkDevices)) as NetworkDevices;
+        switch (e.Reason)
+        {
+            case Microsoft.Win32.SessionSwitchReason.SessionLock:
+            case Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect:
+                network?.SetLocked(true);
+                break;
+            case Microsoft.Win32.SessionSwitchReason.SessionUnlock:
+            case Microsoft.Win32.SessionSwitchReason.ConsoleConnect:
+            case Microsoft.Win32.SessionSwitchReason.RemoteConnect:
+                network?.SetLocked(false);
+                break;
+        }
+    }
+
     // Monitor ligado, desligado ou com outra resolução: a janela volta para o monitor dela, ou some sem ele.
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(new Action(() =>
@@ -650,6 +670,7 @@ public partial class App : System.Windows.Application
     {
         _tray?.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         _preview?.Close();
         await CloseScreensAsync();
         if (_services is not null)
