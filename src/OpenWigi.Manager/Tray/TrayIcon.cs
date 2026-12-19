@@ -29,6 +29,10 @@ public sealed class TrayIcon : IDisposable
     private readonly ToolStripSeparator _devicesEnd = new();
     private readonly List<ToolStripItem> _deviceItems = [];
     private Action? _balloonClick;
+    private readonly ToolStripMenuItem _pendingItem = new() { Visible = false };
+    private readonly ToolStripSeparator _pendingEnd = new() { Visible = false };
+    private int _pending;
+    private string _pendingText = "";
 
     /// <param name="post">Leva a atualização para a thread da UI (o agente avisa de outra thread).</param>
     /// <param name="displays">As telas de outros PCs que este PC exibe (ligadas), com o estado de cada uma.</param>
@@ -48,6 +52,15 @@ public sealed class TrayIcon : IDisposable
         // Os cliques chegam pelo laço do WinForms. Levados para a thread da UI, um erro ao abrir uma janela
         // passa pelo tratamento do WPF em vez de cair na caixa de exceção do WinForms.
         var menu = new ContextMenuStrip();
+        // "🔔 N atualizações...": só aparece quando há algo para atualizar (ver SetPending).
+        _pendingItem.Click += (_, _) =>
+        {
+            if (_pendingClick is { } click)
+                post(click);
+        };
+        _pendingItem.Font = new Font(menu.Font, FontStyle.Bold);
+        menu.Items.Add(_pendingItem);
+        menu.Items.Add(_pendingEnd);
         menu.Items.Add("Abrir o OpenWigiDash", null, (_, _) => post(open));
         menu.Items.Add("Prévia do aparelho", null, (_, _) => post(openPreview));
         menu.Items.Add("Conexões...", null, (_, _) => post(() => openRoute("/conexoes")));
@@ -90,6 +103,23 @@ public sealed class TrayIcon : IDisposable
         _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Info);
     }
 
+    private Action? _pendingClick;
+
+    /// <summary>
+    /// Há <paramref name="count"/> coisas para atualizar (Manager, plugins, plugin novo na Loja): o ícone ganha o sino e
+    /// o menu, o item que abre <paramref name="onClick"/>. Zero tira os dois. Na thread da UI.
+    /// </summary>
+    public void SetPending(int count, string text, Action onClick)
+    {
+        _pending = count;
+        _pendingText = text;
+        _pendingClick = onClick;
+        _pendingItem.Text = $"🔔 {text}...";
+        _pendingItem.Visible = count > 0;
+        _pendingEnd.Visible = count > 0;
+        Update();
+    }
+
     public void Dispose()
     {
         _agent.Changed -= _onChanged;
@@ -116,10 +146,11 @@ public sealed class TrayIcon : IDisposable
         var summary = items.Count == 0
             ? status != AgentStatus.NoService && _agent.Device.Reconnecting ? "reconectando ao aparelho" : Describe(status)
             : $"{items.Count} {(items.Count == 1 ? "tela" : "telas")}: {ok} ok" + (attention > 0 ? $", {attention} {(attention == 1 ? "precisa" : "precisam")} de atenção" : string.Empty);
-        var text = $"OpenWigiDash {AppVersion.Display} — {summary}";
+        var text = $"OpenWigiDash {AppVersion.Display} — {summary}" + (_pending > 0 ? $" · {_pendingText}" : "");
         _icon.Text = text.Length > 127 ? text[..127] : text;
 
-        var name = ResourceName(state, TaskbarIsLight());
+        var light = TaskbarIsLight();
+        var name = ResourceName(state, light) + (_pending > 0 ? "+bell" : "");
         if (name == _shown)
             return;
         _icon.Icon = Load(name);
@@ -206,6 +237,12 @@ public sealed class TrayIcon : IDisposable
     {
         if (_cache.TryGetValue(name, out var cached))
             return cached;
+        if (name.EndsWith("+bell", StringComparison.Ordinal))
+        {
+            var withBell = TrayBell.Draw(Load(name[..^5]), SystemInformation.SmallIconSize, name.Contains("-light", StringComparison.Ordinal));
+            _cache[name] = withBell;
+            return withBell;
+        }
         using var stream = typeof(TrayIcon).Assembly.GetManifestResourceStream($"OpenWigi.Manager.Tray.{name}")
             ?? throw new InvalidOperationException($"Ícone da bandeja não embutido: {name}");
         var icon = new Icon(stream, SystemInformation.SmallIconSize);

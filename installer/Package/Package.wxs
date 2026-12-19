@@ -115,7 +115,11 @@
                     Description="Widgets e páginas do painel WigiDash"
                     WorkingDirectory="ManagerFolder"
                     Icon="AppIcon"
-                    Advertise="no" />
+                    Advertise="no">
+            <!-- O mesmo AppUserModelID que o Manager usa (App.ToastAppId): toasts com o nome e o ícone certos, e a
+                 janela agrupada com o atalho fixado na barra de tarefas. -->
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="OpenWigiDash.Manager" />
+          </Shortcut>
         </File>
       </Component>
       <Files Include="$(PublishRoot)manager\**">

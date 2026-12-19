@@ -22,7 +22,7 @@ public sealed class ManagerSettings
         WindowPlacement? Window = null, bool CheckPluginUpdates = true, DateTimeOffset? LastPluginUpdateCheck = null,
         bool CheckAppUpdates = true, bool BetaAppUpdates = false, DateTimeOffset? LastAppUpdateCheck = null, string? NotifiedAppUpdate = null,
         WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, IReadOnlyList<ScreenWindow>? ScreenWindows = null,
-        bool NetworkDevices = false);
+        bool NetworkDevices = false, IReadOnlyList<string>? KnownPlugins = null, IReadOnlyList<string>? NotifiedPluginUpdates = null);
 
     /// <summary>Onde a janela estava ao fechar: posição e tamanho fora do maximizado, e se estava maximizada.</summary>
     public sealed record WindowPlacement(double Left, double Top, double Width, double Height, bool Maximized);
@@ -130,6 +130,31 @@ public sealed class ManagerSettings
             if (_stored.NotifiedAppUpdate == value)
                 return;
             _stored = _stored with { NotifiedAppUpdate = value };
+            Save();
+        }
+    }
+
+    /// <summary>
+    /// Os plugins da Loja que o usuário já conhece (já estavam lá quando ele abriu a Loja). null = nunca olhou: a primeira
+    /// checagem só anota o catálogo, sem avisar de tudo como "novo".
+    /// </summary>
+    public IReadOnlyList<string>? KnownPlugins
+    {
+        get => _stored.KnownPlugins;
+        set
+        {
+            _stored = _stored with { KnownPlugins = value };
+            Save();
+        }
+    }
+
+    /// <summary>Atualizações de plugin já avisadas ("id@versão"), para o toast não repetir a cada checagem.</summary>
+    public IReadOnlyList<string> NotifiedPluginUpdates
+    {
+        get => _stored.NotifiedPluginUpdates ?? [];
+        set
+        {
+            _stored = _stored with { NotifiedPluginUpdates = value };
             Save();
         }
     }

@@ -218,6 +218,8 @@
     protected override async Task OnInitializedAsync()
     {
         Store.Changed += OnStoreChanged;
+        // Abriu a Loja: os plugins novos já foram vistos (saem do sino da bandeja).
+        Store.MarkCatalogSeen();
         _installed = Store.Installed;
         OpenRequestedSettings();
         _ = LoadIconsAsync(_installed.Select(p => p.PackageId ?? p.Folder).ToList());
