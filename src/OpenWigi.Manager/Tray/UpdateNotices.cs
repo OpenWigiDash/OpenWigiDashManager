@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using OpenWigi.Manager.Services;
+using OpenWigi.Plugins;
 
 namespace OpenWigi.Manager.Tray;
 
