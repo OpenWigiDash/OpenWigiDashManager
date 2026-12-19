@@ -131,9 +131,10 @@ public partial class App : System.Windows.Application
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         UpdateMonitorWindow();
         _services.GetRequiredService<AppUpdates>().ExitRequested += () => Dispatcher.BeginInvoke(new Action(ExitApp));
-        _services.GetRequiredService<AppUpdates>().Found += release => Dispatcher.BeginInvoke(new Action(() =>
-            _tray?.ShowNotice($"OpenWigiDash {release.Version} disponível", "Clique para ver as novidades em Ajustes.",
-                () => ShowMainWindow("/ajustes"))));
+        // Toasts do Windows e o sino da bandeja para versão nova do Manager, dos plugins e plugin novo na Loja.
+        // Os eventos dos serviços seguram o objeto vivo.
+        _ = new UpdateNotices(_services.GetRequiredService<WindowsToasts>(), _tray, _services.GetRequiredService<AppUpdates>(),
+            _services.GetRequiredService<PluginStore>(), a => Dispatcher.BeginInvoke(a), route => ShowMainWindow(route));
         if (!e.Args.Contains("--tray"))
         {
             var open = Array.IndexOf(e.Args, "--open");
@@ -211,6 +212,8 @@ public partial class App : System.Windows.Application
         services.AddSingleton<ManagerSettings>();
         services.AddSingleton<AgentClient>();
         services.AddSingleton<AppUpdates>();
+        services.AddSingleton(_ => new WindowsToasts(ToastAppId, "OpenWigiDash", LoadResource("OpenWigi.Manager.Web.openwigidash-256.png"),
+            a => Dispatcher.BeginInvoke(a)));
         var index = Array.IndexOf(args, "--plugins");
         var plugins = index >= 0 && index + 1 < args.Length
             ? args[index + 1]
@@ -241,6 +244,19 @@ public partial class App : System.Windows.Application
     }
 
     private void ShowMainWindow() => ShowMainWindow(null);
+
+    /// <summary>O AppUserModelID do Manager: o mesmo do atalho do menu Iniciar (Package.wxs), para o toast e a barra de tarefas.</summary>
+    internal const string ToastAppId = "OpenWigiDash.Manager";
+
+    private static byte[] LoadResource(string name)
+    {
+        using var stream = typeof(App).Assembly.GetManifestResourceStream(name);
+        if (stream is null)
+            return [];
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        return memory.ToArray();
+    }
 
     private void ShowMainWindow(string? route)
     {
