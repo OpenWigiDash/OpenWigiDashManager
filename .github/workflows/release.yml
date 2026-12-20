@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão para publicar, sem o "v" (ex.: 1.4.0). Vazio: só gera o instalador como artefato.'
+        description: 'Versão para publicar, sem o "v" (ex.: 1.4.0, ou 1.4.0-beta.1 para o canal beta). Vazio: só gera o instalador como artefato.'
         required: false
         default: ''
       assinar:
@@ -64,7 +64,8 @@ jobs:
             if ($LASTEXITCODE -eq 0) { throw "A tag v$version já existe." }
             $global:LASTEXITCODE = 0
           } else {
-            $version = '0.0.${{ github.run_number }}'
+            # Sem publicar (PR ou artefato): com sufixo de beta, para o caminho da beta ser exercitado no CI.
+            $version = '0.0.${{ github.run_number }}-ci.1'
           }
           echo "VERSION=$version" >> $env:GITHUB_ENV
           echo "TAG=v$version" >> $env:GITHUB_ENV
@@ -221,5 +222,8 @@ jobs:
             "Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). " +
             "[Code signing policy](https://github.com/${{ github.repository }}#code-signing-policy)"
           } else { '' }
-          gh release create $env:TAG --target '${{ github.sha }}' --title "OpenWigiDash $env:VERSION" --notes $notes --generate-notes `
+          # Versão com sufixo (0.10.0-beta.1) sai como pré-lançamento: só quem ligou "versões de teste (beta)" em
+          # Ajustes recebe o aviso; a "Latest" do GitHub continua sendo a última estável.
+          $pre = if ($env:VERSION -like '*-*') { @('--prerelease') } else { @() }
+          gh release create $env:TAG --target '${{ github.sha }}' --title "OpenWigiDash $env:VERSION" --notes $notes --generate-notes @pre `
             .artifacts/installer/OpenWigiDash-Setup.exe .artifacts/installer/OpenWigiDash.msi .artifacts/installer/SHA256SUMS.txt

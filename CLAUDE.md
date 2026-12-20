@@ -45,7 +45,8 @@ empurrar tag. Para publicar, rode o workflow com a versão (sem o "v") no `main`
 pedir a publicação daquela versão:
 
 - Manager: workflow **Release** (`release.yml`), input `version` (ex.: `1.4.0`). Cria a tag `v1.4.0`
-  e a release. Sem assinatura por enquanto: o SignPath Foundation negou o projeto (nov/2026), então
+  e a release. Beta: `1.4.0-beta.1` sai como pré-lançamento e só chega a quem ligou "versões de teste
+  (beta)" em Ajustes; o MSI leva só `1.4.0`, e a `1.4.0` estável instala por cima da beta. Sem assinatura por enquanto: o SignPath Foundation negou o projeto (nov/2026), então
   a variável `SIGNPATH_ORGANIZATION_ID` fica fora do repositório e a release sai sem assinar. Não
   marque "assinar" nem proponha outro serviço de assinatura sem o Victor pedir.
 - SDK: workflow **Publicar SDK no NuGet** (`sdk-publish.yml`), input `version` (ex.: `1.2.0-preview.1`).
