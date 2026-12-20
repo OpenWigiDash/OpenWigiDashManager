@@ -84,6 +84,21 @@
                                                    aria-label="Copiar o link" OnClick="() => Copy(link)" />
                                 </MudStack>
                             }
+                            @if (Network.CodeOf(paired.Id) is { } code)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                                    No OpenWigiDash Viewer, também dá para tocar em "Digitar código" e usar:
+                                </MudText>
+                                <MudText Typo="Typo.h4" Style="font-family: monospace; letter-spacing: 0.2em">@($"{code.Code[..3]} {code.Code[3..]}")</MudText>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                    @($"Vale uma vez, até as {code.Expires.ToLocalTime():HH:mm}.")
+                                </MudText>
+                            }
+                            else
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Pin"
+                                           OnClick="() => Network.NewCode(paired.Id)" Class="align-self-start mt-2">Gerar código para digitar</MudButton>
+                            }
                             <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="HideQr" Class="align-self-start">Fechar</MudButton>
                         </MudStack>
                     </MudStack>
@@ -489,6 +504,7 @@
         using var generator = new QRCoder.QRCodeGenerator();
         using var data = generator.CreateQrCode(Network.LinkFor(pairing, address), QRCoder.QRCodeGenerator.ECCLevel.M);
         _qr = "data:image/png;base64," + Convert.ToBase64String(new QRCoder.PngByteQRCode(data).GetGraphic(8));
+        Network.NewCode(pairing.Id);
     }
 
     // A área de transferência do Windows (thread da UI do WPF, que é STA).
@@ -509,6 +525,7 @@
     {
         _paired = null;
         _qr = null;
+        Network.ClearCode();
     }
 
     private async Task Forget(NetworkPairing pairing)
@@ -538,5 +555,7 @@
         Agent.Changed -= Refresh;
         Network.Changed -= Refresh;
         Settings.Changed -= Refresh;
+        if (_paired is not null)
+            Network.ClearCode();
     }
 }

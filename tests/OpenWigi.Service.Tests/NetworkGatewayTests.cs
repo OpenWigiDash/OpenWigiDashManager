@@ -38,6 +38,57 @@ public sealed class NetworkGatewayTests : IAsyncLifetime
         Assert.Equal(token, NetworkGateway.TokenOf(Encoding.ASCII.GetBytes(head)));
     }
 
+    [Theory]
+    [InlineData("123456", true)]
+    [InlineData("000000", true)]
+    [InlineData("12345", false)]
+    [InlineData("12a456", false)]
+    [InlineData("abcdefghijklmnopqrstuvwx", false)]
+    [InlineData(null, false)]
+    public void Reconhece_o_codigo_de_pareamento(string? token, bool code)
+    {
+        Assert.Equal(code, NetworkGateway.IsPairingCode(token));
+    }
+
+    [Fact]
+    public void Codigo_errado_bloqueia_o_endereco_depois_de_5_tentativas_por_10_minutos()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var celular = IPAddress.Parse("192.168.0.50");
+        for (var i = 0; i < NetworkGateway.CodeTriesPerAddress; i++)
+        {
+            Assert.False(_gateway.CodeBlocked(celular, now));
+            _gateway.CodeFailed(celular, now);
+        }
+        Assert.True(_gateway.CodeBlocked(celular, now));
+        Assert.False(_gateway.CodeBlocked(IPAddress.Parse("192.168.0.51"), now));
+        Assert.False(_gateway.CodeBlocked(celular, now + NetworkGateway.CodeWindow));
+    }
+
+    [Fact]
+    public void Codigo_errado_de_muitos_enderecos_bloqueia_todos()
+    {
+        var now = DateTimeOffset.UtcNow;
+        for (var i = 0; i < NetworkGateway.CodeTriesTotal; i++)
+            _gateway.CodeFailed(IPAddress.Parse($"10.0.{i / 200}.{i % 200 + 1}"), now);
+        Assert.True(_gateway.CodeBlocked(IPAddress.Parse("192.168.0.99"), now));
+    }
+
+    [Fact]
+    public async Task Codigo_errado_responde_404_e_conta_a_tentativa()
+    {
+        Assert.StartsWith("HTTP/1.1 404", await GetAsync("/pair?t=123456"));
+        for (var i = 1; i < NetworkGateway.CodeTriesPerAddress; i++)
+            await GetAsync("/pair?t=123456");
+        Assert.StartsWith("HTTP/1.1 429", await GetAsync("/pair?t=123456"));
+    }
+
+    [Fact]
+    public void Resposta_da_busca_tem_nome_e_porta()
+    {
+        Assert.Equal("OWD1|PC-DO-VICTOR|47800", Encoding.UTF8.GetString(NetworkGateway.DiscoveryAnswer("PC-DO-VICTOR", 47800)));
+    }
+
     [Fact]
     public async Task Pedido_vai_para_o_manager_dono_do_link()
     {

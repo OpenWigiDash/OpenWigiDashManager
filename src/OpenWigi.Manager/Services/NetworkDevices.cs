@@ -94,8 +94,74 @@ public sealed class NetworkDevices : IAsyncDisposable
     {
         List<string> hashes;
         lock (_gate)
-            hashes = [.. _pairings.Select(p => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(p.Token))))];
+        {
+            hashes = [.. _pairings.Select(p => HashOf(p.Token))];
+            // O código de pareamento também é um "link" para o serviço: o pedido do Viewer com ele chega a este manager.
+            if (_code is { } code && code.Expires > DateTimeOffset.UtcNow)
+                hashes.Add(HashOf(code.Code));
+        }
         _ = _agent.SetNetworkEndpointAsync(new OpenWigi.Ipc.NetworkEndpoint(LocalPort, hashes));
+    }
+
+    private static string HashOf(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    /// <summary>Quanto tempo vale o código de pareamento (o serviço também limita as tentativas erradas).</summary>
+    public static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(10);
+
+    private (string Code, Guid Id, DateTimeOffset Expires)? _code;
+
+    /// <summary>
+    /// Um código novo de 6 dígitos para esse aparelho: quem digita no OpenWigiDash Viewer recebe o link dele. Vale
+    /// <see cref="CodeLifetime"/> e uma vez só; um código novo derruba o anterior.
+    /// </summary>
+    public string NewCode(Guid id)
+    {
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+            _code = (code, id, DateTimeOffset.UtcNow + CodeLifetime);
+        Announce();
+        Changed?.Invoke();
+        return code;
+    }
+
+    /// <summary>O código que vale agora para esse aparelho, e até quando; null = nenhum (usado, vencido ou trocado).</summary>
+    public (string Code, DateTimeOffset Expires)? CodeOf(Guid id)
+    {
+        lock (_gate)
+            return _code is { } code && code.Id == id && code.Expires > DateTimeOffset.UtcNow ? (code.Code, code.Expires) : null;
+    }
+
+    public void ClearCode()
+    {
+        lock (_gate)
+        {
+            if (_code is null)
+                return;
+            _code = null;
+        }
+        Announce();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Usa o código: o aparelho dele, se o código vale (e aí ele deixa de valer).</summary>
+    internal NetworkPairing? TakeCode(string? given)
+    {
+        NetworkPairing? pairing = null;
+        lock (_gate)
+        {
+            if (_code is not { } code)
+                return null;
+            var expired = code.Expires <= DateTimeOffset.UtcNow;
+            if (!expired && given is { Length: 6 }
+                && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(code.Code), Encoding.UTF8.GetBytes(given)))
+                pairing = _pairings.FirstOrDefault(p => p.Id == code.Id);
+            if (!expired && pairing is null)
+                return null;
+            _code = null;
+        }
+        Announce();
+        Changed?.Invoke();
+        return pairing;
     }
 
     public event Action? Changed;
@@ -365,6 +431,16 @@ public sealed class NetworkDevices : IAsyncDisposable
                 else
                     await RespondAsync(stream, "200 OK", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(Environment.MachineName), cancellationToken);
             }
+            else if (head.Path == "/pair")
+            {
+                // O OpenWigiDash Viewer trocou o código digitado pelo link: responde o código do link e os nomes.
+                if (TakeCode(head.QueryValue("t")) is { } coded)
+                    await RespondAsync(stream, "200 OK", "application/json; charset=utf-8", JsonSerializer.SerializeToUtf8Bytes(
+                        new PairAnswer(coded.Token, coded.Name, Environment.MachineName, Port)), cancellationToken);
+                else
+                    await RespondAsync(stream, "404 Not Found", "text/plain; charset=utf-8",
+                        "Código errado ou vencido. Gere outro no OpenWigiDash."u8.ToArray(), cancellationToken);
+            }
             else if (Icon(head.Path) is { } icon)
                 await RespondAsync(stream, "200 OK", icon.Type, icon.Bytes, cancellationToken);
             else if (head.Path is "/" or "/index.html")
@@ -409,6 +485,13 @@ public sealed class NetworkDevices : IAsyncDisposable
         stream.CopyTo(copy);
         return (type, copy.ToArray());
     }
+
+    /// <summary>Resposta de <c>/pair</c>: o Viewer monta o link com o endereço que usou e a porta.</summary>
+    internal sealed record PairAnswer(
+        [property: System.Text.Json.Serialization.JsonPropertyName("token")] string Token,
+        [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
+        [property: System.Text.Json.Serialization.JsonPropertyName("pc")] string Pc,
+        [property: System.Text.Json.Serialization.JsonPropertyName("port")] int Port);
 
     /// <summary>O aparelho pareado com esse código, ou null.</summary>
     public NetworkPairing? PairingOf(string? token)
