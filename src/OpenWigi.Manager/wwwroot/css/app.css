@@ -468,14 +468,14 @@ html, body {
 }
 
 /* Editor: Canvas e painel do widget lado a lado. A coluna do Canvas vai só até a largura que ele usa (a
-   altura livre vezes 1016/592, mais o respiro do papel) e o painel fica com o resto: em Full HD o Canvas é
+   altura livre vezes a proporção da tela do dispositivo, --owd-aspect, mais o respiro do papel) e o painel fica com o resto: em Full HD o Canvas é
    limitado pela altura, e a largura que sobrava virava margem vazia em volta dele. O painel nunca fica
    abaixo de 300 px. */
 .owd-editor {
     --owd-canvas-min: 440px;
     --owd-canvas-fit: max(var(--owd-canvas-height, 100vh - 480px), var(--owd-canvas-min));
     display: grid;
-    grid-template-columns: minmax(0, calc(var(--owd-canvas-fit) * 1016 / 592 + 26px)) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, calc(var(--owd-canvas-fit) * var(--owd-aspect, 1016 / 592) + 26px)) minmax(300px, 1fr);
     gap: 16px;
     align-items: start;
 }
@@ -568,7 +568,7 @@ html, body {
    difíceis de ver e de pegar. Aí o Canvas fica do tamanho mínimo e rola dentro da sua janela
    (.owd-canvas-viewport), com a altura que sobra: a tela não rola e o carrossel de páginas fica à vista. */
 .owd-canvas {
-    max-width: calc(var(--owd-canvas-fit) * 1016 / 592);
+    max-width: calc(var(--owd-canvas-fit) * var(--owd-aspect, 1016 / 592));
     margin: 0 auto;
 }
 
