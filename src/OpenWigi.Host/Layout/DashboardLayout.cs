@@ -130,8 +130,11 @@ internal sealed class WidgetColorJsonConverter : JsonConverter<WidgetColor>
     }
 }
 
-/// <summary>Lê e grava o layout em JSON. Gravação atômica: escreve ao lado e troca.</summary>
-public sealed class LayoutStore(string path)
+/// <summary>
+/// Lê e grava o layout em JSON. Gravação atômica: escreve ao lado e troca. <paramref name="grid"/> é a grade do
+/// dispositivo do perfil (padrão: a WigiDash): widget que sai dela não abre.
+/// </summary>
+public sealed class LayoutStore(string path, GridGeometry? grid = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -141,14 +144,19 @@ public sealed class LayoutStore(string path)
 
     public string Path { get; } = path;
 
-    public DashboardLayout Load() => File.Exists(Path) ? Parse(File.ReadAllText(Path)) : new DashboardLayout();
+    /// <summary>Grade do dispositivo deste layout.</summary>
+    public GridGeometry Grid { get; } = grid ?? GridGeometry.WigiDash;
+
+    public DashboardLayout Load() => File.Exists(Path) ? Parse(File.ReadAllText(Path), Grid) : new DashboardLayout();
 
     /// <summary>
     /// Lê um layout em JSON (o <c>layout.json</c>, uma cópia ou um arquivo exportado). Da grade 5x4 passa pela mesma
     /// conversão do <see cref="Load"/>; de versão mais nova, ou que não é layout, dá <see cref="InvalidDataException"/>.
+    /// Widget que não cabe em <paramref name="grid"/> (padrão: a WigiDash) sai.
     /// </summary>
-    public static DashboardLayout Parse(string text)
+    public static DashboardLayout Parse(string text, GridGeometry? grid = null)
     {
+        var geometry = grid ?? GridGeometry.WigiDash;
         JsonNode? root;
         try
         {
@@ -160,10 +168,10 @@ public sealed class LayoutStore(string path)
         }
         if (root is not JsonObject obj || obj["pages"] is not JsonArray)
             throw new InvalidDataException("O arquivo não é um layout do OpenWigiDash.");
-        var grid = GridOf(obj) ?? throw new InvalidDataException("O layout está com defeito: o campo \"grid\" não é um número.");
-        if (grid > DashboardLayout.CurrentGrid)
-            throw new InvalidDataException($"O layout é de uma versão mais nova do OpenWigiDash (grade {grid}).");
-        if (grid < DashboardLayout.CurrentGrid)
+        var version = GridOf(obj) ?? throw new InvalidDataException("O layout está com defeito: o campo \"grid\" não é um número.");
+        if (version > DashboardLayout.CurrentGrid)
+            throw new InvalidDataException($"O layout é de uma versão mais nova do OpenWigiDash (grade {version}).");
+        if (version < DashboardLayout.CurrentGrid)
             text = MigrateFromGrid1(text);
         DashboardLayout layout;
         try
@@ -181,7 +189,7 @@ public sealed class LayoutStore(string path)
         foreach (var page in layout.Pages)
         {
             page.Widgets ??= [];
-            page.Widgets.RemoveAll(w => w is null || !w.FitsGrid);
+            page.Widgets.RemoveAll(w => w is null || !w.FitsIn(geometry));
         }
         if (layout.Pages.Count == 0)
             layout.Pages.Add(new LayoutPage { Name = "Página 1" });

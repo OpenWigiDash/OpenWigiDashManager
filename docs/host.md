@@ -75,6 +75,22 @@ Ajustes > Janela no monitor mostra a tela do aparelho numa janela sem borda, pre
 
 O plano é a janela virar um dispositivo próprio, com a grade que couber nela: ver a fase multidispositivo.
 
+## Perfis por dispositivo
+
+Cada dispositivo (WigiDash, janela no monitor, celular) mostra um perfil: páginas e widgets numa grade do tamanho da
+tela dele. A lista fica em `profiles.json` na pasta de dados (`ProfileStore`). Sem o arquivo há um só perfil, o da
+WigiDash, que continua usando o `layout.json` e a pasta `instances` da raiz. Os outros ficam em `profiles/<id>/`.
+
+- WigiDash: sempre a grade 10x8 em 1016x592.
+- Monitor e celular: a grade sai da tela (`Width` x `Height`). Sem `Columns` e `Rows`, entram as células que cabem
+  com o tamanho das da WigiDash (1280x400 dá 12x5).
+- Um dispositivo pega o perfil com o id dele (`DeviceId`); sem um, o primeiro perfil do mesmo tipo sem id que
+  ninguém pegou (`ProfileStore.Match`).
+
+Os plugins carregam uma vez só (`SharedPlugins`) e todos os painéis usam o mesmo catálogo
+(`DashboardOptions.SharedPlugins`). Por isso a conta de um plugin, como a do Discord, vale para todos os
+dispositivos; as instâncias e as configurações delas são de cada perfil.
+
 ## Ainda não
 
 A central de ações e gatilhos (fase 7) só registra em log, e a tela de configurações em Razor chega na
