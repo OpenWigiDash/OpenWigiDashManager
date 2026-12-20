@@ -224,6 +224,10 @@ jobs:
           } else { '' }
           # Versão com sufixo (0.10.0-beta.1) sai como pré-lançamento: só quem ligou "versões de teste (beta)" em
           # Ajustes recebe o aviso; a "Latest" do GitHub continua sendo a última estável.
-          $pre = if ($env:VERSION -like '*-*') { @('--prerelease') } else { @() }
-          gh release create $env:TAG --target '${{ github.sha }}' --title "OpenWigiDash $env:VERSION" --notes $notes --generate-notes @pre `
+          # Lista tipada: um if/else que devolve @('--prerelease') vira string solta, e o splat de string manda
+          # caractere por caractere ("-", "-", "p"...) para o gh, que tenta achar um arquivo "-".
+          [string[]]$extra = @()
+          if ($notes) { $extra += @('--notes', $notes) }
+          if ($env:VERSION -like '*-*') { $extra += '--prerelease' }
+          gh release create $env:TAG --target '${{ github.sha }}' --title "OpenWigiDash $env:VERSION" --generate-notes @extra `
             .artifacts/installer/OpenWigiDash-Setup.exe .artifacts/installer/OpenWigiDash.msi .artifacts/installer/SHA256SUMS.txt
