@@ -395,15 +395,24 @@ html, body {
     box-shadow: 0 0 0 1px #e5243b;
 }
 
-/* Miniatura: altura fixa, 162 x 94 ~ 1016 x 592. Trilhas vazias nas pontas, como na .owd-grid: a folga
-   da borda é o próprio espaço de 1 px. */
+/* Miniatura: cabe numa caixa de altura fixa (--owd-thumb-h) na proporção da tela do dispositivo
+   (GridCss.ThumbStyle decide se ela enche a largura ou a altura). Trilhas vazias nas pontas, como na .owd-grid:
+   a folga da borda é o próprio espaço de 1 px. */
+.owd-thumb-box {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: var(--owd-thumb-h, 94px);
+}
+
 .owd-thumb-grid {
     display: grid;
     grid-template-columns: 0 repeat(10, 1fr) 0;
     grid-template-rows: 0 repeat(8, 1fr) 0;
     gap: 1px;
     width: 100%;
-    height: 94px;
+    height: 100%;
     padding: 0;
     border: 0;
     background: var(--owd-page-bg, #0e0f13);
@@ -424,6 +433,7 @@ html, body {
 }
 
 .owd-page-add .owd-thumb-grid {
+    height: var(--owd-thumb-h, 94px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -579,6 +589,16 @@ html, body {
     scrollbar-width: thin;
 }
 
+/* Zoom "100%": um pixel do aparelho = um pixel da tela do PC; rola nos dois sentidos se não couber. */
+.owd-canvas-viewport.actual {
+    overflow: auto;
+}
+
+.owd-canvas-viewport.actual .owd-canvas {
+    max-width: none;
+    width: calc(var(--owd-screen-w, 1016) * 1px);
+}
+
 /* Janela estreita: o painel desce para baixo do Canvas, com altura própria (rola por dentro do mesmo jeito,
    com o Tirar no rodapé), e o Canvas usa a largura toda. */
 @media (max-width: 959.98px) {
@@ -611,8 +631,8 @@ html, body {
         display: none;
     }
 
-    .owd-thumb-grid {
-        height: 60px;
+    .owd-pages-row {
+        --owd-thumb-h: 60px;
     }
 
     .owd-page-name {
