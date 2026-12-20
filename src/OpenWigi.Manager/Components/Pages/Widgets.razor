@@ -15,7 +15,7 @@
         <div class="flex-grow-1">
             <MudText Typo="Typo.h5">Widgets e páginas</MudText>
             <MudText Typo="Typo.body2" Color="Color.Secondary" Class="owd-page-intro">
-                Monte cada página na grade do WigiDash (10 colunas por 8 linhas de meias células). Arraste um widget para movê-lo; selecione para configurar ou tirar.
+                @($"Monte cada página na grade deste dispositivo ({Grid.Columns} colunas por {Grid.Rows} linhas).") Arraste um widget para movê-lo; selecione para configurar ou tirar.
             </MudText>
         </div>
         <MudButton StartIcon="@Icons.Material.Filled.OpenInNew" Variant="Variant.Outlined" OnClick="Settings.RequestPreviewWindow">
@@ -86,7 +86,7 @@
 
     @* Canvas e painel do widget lado a lado. O painel tem a altura do Canvas e rola por dentro (owd-editor-side),
        então um plugin com muitos campos não empurra o carrossel de páginas para baixo. *@
-    <div class="owd-editor">
+    <div class="owd-editor" style="@GridCss.AspectStyle(Grid)">
         <div class="owd-editor-main">
             <MudPaper Class="pa-3" Outlined="true">
                 @* Barra do Canvas: a página que está nele, nomes por cima da prévia e o "Adicionar widget". *@

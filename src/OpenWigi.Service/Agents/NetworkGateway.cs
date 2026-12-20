@@ -28,6 +28,17 @@ public sealed class NetworkGateway(IOptions<ServiceOptions> options, ILogger<Net
 
     private sealed record Route(int Port, HashSet<string> Hashes, int SessionId, DateTimeOffset Since);
 
+    // Código de pareamento (6 dígitos, digitado no Viewer): poucas tentativas erradas por endereço e no total, senão
+    // daria para varrer o milhão de códigos nos 10 minutos em que ele vale.
+    internal const int CodeTriesPerAddress = 5;
+    internal const int CodeTriesTotal = 30;
+    internal static readonly TimeSpan CodeWindow = TimeSpan.FromMinutes(10);
+    private readonly Dictionary<IPAddress, List<DateTimeOffset>> _codeFailures = [];
+    private readonly List<DateTimeOffset> _allCodeFailures = [];
+
+    /// <summary>Pergunta que o Viewer manda em broadcast na porta (UDP) para achar os PCs com OpenWigiDash.</summary>
+    public static readonly byte[] DiscoveryQuestion = "OWD?"u8.ToArray();
+
     public NetworkGatewayStatus Status
     {
         get
@@ -100,6 +111,96 @@ public sealed class NetworkGateway(IOptions<ServiceOptions> options, ILogger<Net
         }
     }
 
+    /// <summary>O código tem a forma do código de pareamento (6 dígitos), e não a de um link.</summary>
+    internal static bool IsPairingCode(string? token) => token is { Length: 6 } && token.All(char.IsAsciiDigit);
+
+    /// <summary>Esse endereço (ou a rede toda) errou o código vezes demais nos últimos 10 minutos.</summary>
+    internal bool CodeBlocked(IPAddress address, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            Prune(now);
+            return _allCodeFailures.Count >= CodeTriesTotal
+                || (_codeFailures.TryGetValue(address, out var list) && list.Count >= CodeTriesPerAddress);
+        }
+    }
+
+    internal void CodeFailed(IPAddress address, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            Prune(now);
+            _allCodeFailures.Add(now);
+            if (!_codeFailures.TryGetValue(address, out var list))
+                _codeFailures[address] = list = [];
+            list.Add(now);
+        }
+    }
+
+    private void Prune(DateTimeOffset now)
+    {
+        _allCodeFailures.RemoveAll(t => now - t >= CodeWindow);
+        foreach (var (address, list) in _codeFailures.ToList())
+        {
+            list.RemoveAll(t => now - t >= CodeWindow);
+            if (list.Count == 0)
+                _codeFailures.Remove(address);
+        }
+    }
+
+    /// <summary>A resposta à <see cref="DiscoveryQuestion"/>: <c>OWD1|nome do PC|porta</c>.</summary>
+    internal static byte[] DiscoveryAnswer(string machine, int port) => Encoding.UTF8.GetBytes($"OWD1|{machine}|{port}");
+
+    // O Viewer acha os PCs da rede por broadcast na mesma porta, em UDP, para quem digita o código não precisar do IP.
+    private async Task AnswerDiscoveryAsync(int port, CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            UdpClient udp;
+            try
+            {
+                udp = new UdpClient(new IPEndPoint(IPAddress.Any, port));
+            }
+            catch (SocketException ex)
+            {
+                logger.LogWarning("Aparelhos na rede: não deu para atender a busca (UDP {Port}): {Message}", port, ex.Message);
+                try
+                {
+                    await Task.Delay(RetryDelay, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                continue;
+            }
+            using (udp)
+            {
+                try
+                {
+                    while (!stoppingToken.IsCancellationRequested)
+                    {
+                        var received = await udp.ReceiveAsync(stoppingToken);
+                        if (!received.Buffer.AsSpan().SequenceEqual(DiscoveryQuestion))
+                            continue;
+                        var status = Status;
+                        if (!status.Listening)
+                            continue;
+                        await udp.SendAsync(DiscoveryAnswer(Environment.MachineName, status.Port), received.RemoteEndPoint, stoppingToken);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (SocketException ex)
+                {
+                    logger.LogDebug("Aparelhos na rede: busca (UDP) caiu ({Message}); abrindo de novo", ex.Message);
+                }
+            }
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var port = options.Value.NetworkPort;
@@ -108,6 +209,8 @@ public sealed class NetworkGateway(IOptions<ServiceOptions> options, ILogger<Net
             SetStatus(new NetworkGatewayStatus(false, 0, "Desligado na configuração do serviço."));
             return;
         }
+        if (port > 0)
+            _ = AnswerDiscoveryAsync(port, stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -202,9 +305,23 @@ public sealed class NetworkGateway(IOptions<ServiceOptions> options, ILogger<Net
                 return;
 
             var token = TokenOf(head);
+            var code = IsPairingCode(token) && client.Client.RemoteEndPoint is IPEndPoint remote ? remote.Address : null;
+            if (code is not null && CodeBlocked(code, DateTimeOffset.UtcNow))
+            {
+                await RespondAsync(stream, "429 Too Many Requests",
+                    "Muitas tentativas com código errado. Espere alguns minutos e gere um código novo no OpenWigiDash.", stoppingToken);
+                return;
+            }
             if (PortFor(token, ConsoleSession()) is not { } port)
             {
-                await RespondUnavailableAsync(stream, token is null, stoppingToken);
+                if (code is not null)
+                {
+                    CodeFailed(code, DateTimeOffset.UtcNow);
+                    await RespondAsync(stream, "404 Not Found",
+                        "Código errado ou vencido. Confira o código na tela do OpenWigiDash (ele vale 10 minutos).", stoppingToken);
+                }
+                else
+                    await RespondUnavailableAsync(stream, token is null, stoppingToken);
                 return;
             }
 
@@ -313,8 +430,13 @@ public sealed class NetworkGateway(IOptions<ServiceOptions> options, ILogger<Net
               "\"Dispositivos na rede\" em Conexões."
             : "Este link não está ativo agora. O OpenWigiDash de quem pareou este aparelho pode estar fechado (ou a " +
               "sessão dele saiu), ou o aparelho foi esquecido em Conexões. A página tenta de novo sozinha.";
+        await RespondAsync(stream, "503 Service Unavailable", text, cancellationToken);
+    }
+
+    private static async Task RespondAsync(Stream stream, string status, string text, CancellationToken cancellationToken)
+    {
         var body = Encoding.UTF8.GetBytes(text);
-        var header = $"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {body.Length}\r\n" +
+        var header = $"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {body.Length}\r\n" +
             "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(header), cancellationToken);
         await stream.WriteAsync(body, cancellationToken);

@@ -19,6 +19,12 @@ public static class GridCss
             $"aspect-ratio: {g.Screen.Width} / {g.Screen.Height}; --owd-px: calc(100cqw / {g.Screen.Width});";
     }
 
+    /// <summary>
+    /// A proporção da tela do dispositivo, para o editor caber o Canvas inteiro na altura livre (o celular em pé fica
+    /// estreito e alto; a WigiDash, larga). Sem isso a largura era a da WigiDash e um Canvas em pé crescia e rolava.
+    /// </summary>
+    public static string AspectStyle(GridGeometry g) => $"--owd-aspect: {g.Screen.Width} / {g.Screen.Height};";
+
     /// <summary>A miniatura da página: só colunas e linhas iguais.</summary>
     public static string ThumbStyle(GridGeometry g) =>
         $"grid-template-columns: 0 repeat({g.Columns}, 1fr) 0; grid-template-rows: 0 repeat({g.Rows}, 1fr) 0;";

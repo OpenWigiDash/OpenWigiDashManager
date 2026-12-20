@@ -97,6 +97,10 @@
         <fw:FirewallException Id="NetworkDevicesPort" Name="OpenWigiDash - aparelhos na rede"
                               Description="Celular, tablet ou outro PC mostrando um dispositivo do OpenWigiDash."
                               Program="[#OpenWigiServiceExe]" Port="47800" Protocol="tcp" Scope="localSubnet" />
+        <!-- O OpenWigiDash Viewer acha este PC por broadcast (UDP, mesma porta) quando o código é digitado. -->
+        <fw:FirewallException Id="NetworkDevicesDiscovery" Name="OpenWigiDash - busca na rede"
+                              Description="O OpenWigiDash Viewer acha este PC na rede local para parear por código."
+                              Program="[#OpenWigiServiceExe]" Port="47800" Protocol="udp" Scope="localSubnet" />
         <!-- Origem do Log de Eventos que o serviço usa (Program.cs); criar exige admin. -->
         <util:EventSource Name="OpenWigiDash" Log="Application"
                           EventMessageFile="[WindowsFolder]Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll" />
