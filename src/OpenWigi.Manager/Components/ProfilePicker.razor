@@ -1,0 +1,82 @@
+@using ProfileStore = OpenWigi.Host.Profiles.ProfileStore
+@using DeviceProfile = OpenWigi.Host.Profiles.DeviceProfile
+@inject ProfileLibrary Library
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@implements IDisposable
+
+@* O perfil de um dispositivo em Conexões: trocar por outro da biblioteca, ou por um novo vazio. *@
+@if (Device is { } device)
+{
+    var profiles = Library.Profiles;
+    var devices = Library.Devices;
+    var current = ProfileStore.Match(profiles, device.DeviceId);
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-2" Wrap="Wrap.Wrap">
+        <MudSelect T="Guid" Label="Perfil" Value="@(current?.Id ?? Guid.Empty)" ValueChanged="ChangeAsync"
+                   Variant="Variant.Outlined" Dense="true" Margin="Margin.Dense" Style="max-width: 340px" Disabled="_busy">
+            @if (current is null)
+            {
+                <MudSelectItem Value="Guid.Empty">Ganha um perfil novo ao abrir</MudSelectItem>
+            }
+            @foreach (var profile in profiles)
+            {
+                var elsewhere = profile.Id == current?.Id ? null : Library.DeviceOf(profile, devices);
+                <MudSelectItem Value="profile.Id">@(elsewhere is null ? profile.Name : $"{profile.Name} (em {elsewhere.Label})")</MudSelectItem>
+            }
+            <MudSelectItem Value="NewProfile">+ Novo perfil vazio</MudSelectItem>
+        </MudSelect>
+        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.LibraryBooks" Href="/perfis">
+            Biblioteca de perfis
+        </MudButton>
+    </MudStack>
+}
+
+@code {
+    private static readonly Guid NewProfile = new("0f6c7d1a-5b2e-4c3f-9a8d-7e6f5a4b3c2d");
+
+    [Parameter] public ProfileDevice? Device { get; set; }
+
+    private bool _busy;
+
+    protected override void OnInitialized() => Library.Changed += OnChanged;
+
+    public void Dispose() => Library.Changed -= OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task ChangeAsync(Guid id)
+    {
+        if (Device is not { } device || id == Guid.Empty)
+            return;
+        var current = Library.ProfileOf(device);
+        if (id == current?.Id)
+            return;
+        DeviceProfile? chosen = id == NewProfile ? null : Library.Profiles.FirstOrDefault(p => p.Id == id);
+        if (id != NewProfile && chosen is null)
+            return;
+        var confirmed = await Dialogs.ShowMessageBoxAsync("Trocar o perfil?", Library.AssignWarning(chosen, device),
+            yesText: "Trocar", cancelText: "Cancelar");
+        if (confirmed != true)
+        {
+            StateHasChanged(); // o seletor volta ao perfil de agora
+            return;
+        }
+        _busy = true;
+        try
+        {
+            if (chosen is null)
+                Library.AssignNew(device, device.Label);
+            else
+                Library.Assign(chosen.Id, device);
+            Snackbar.Add($"{device.Label} abre de novo com o perfil novo.", Severity.Success);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            Snackbar.Add($"Não deu para trocar o perfil: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

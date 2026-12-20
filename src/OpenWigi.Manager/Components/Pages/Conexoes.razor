@@ -6,6 +6,7 @@
 @inject NetworkDevices Network
 @inject ManagerSettings Settings
 @inject ISnackbar Snackbar
+@inject ProfileLibrary Library
 @implements IDisposable
 
 @* Tudo o que este PC liga a outras telas numa página só: o que ele projeta (desenha para dispositivos) e o que ele
@@ -19,8 +20,9 @@
     <MudStack Spacing="4">
     <MudStack Spacing="1">
         <MudText Typo="Typo.body2" Color="Color.Secondary">
-            Este PC roda os widgets e desenha a tela destes dispositivos. Cada um tem o seu perfil, com páginas e grade só
-            dele; os plugins e as contas deles (como a do Discord) são os mesmos para todos.
+            Este PC roda os widgets e desenha a tela destes dispositivos. Cada um usa um perfil (páginas e widgets), que
+            dá para trocar por outro da <MudLink Href="/perfis">biblioteca de perfis</MudLink>; os plugins e as contas
+            deles (como a do Discord) são os mesmos para todos.
         </MudText>
     </MudStack>
 
@@ -71,6 +73,7 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" title="Tirar este dispositivo virtual"
                                    OnClick="() => Settings.RemoveScreenWindow(w.Id)" />
                 </MudStack>
+                <ProfilePicker Device='@(ProfileDeviceOf(w.MonitorKey))' />
                 @WindowControls(w)
                 @(GridControls("m-" + w.Id.ToString("N"), w.Columns, w.Rows, (c, r) => SetMonitorGrid(w, c, r)))
             </MudPaper>
@@ -299,6 +302,10 @@
     private List<AgentClient.DeviceView> ServiceDevices(DeviceKind kind) =>
         Agent.DeviceViews.Where(d => !d.Local && d.Entry.Kind == kind).ToList();
 
+    // O dispositivo como a biblioteca de perfis o vê (null = ainda sem id, como a WigiDash a mais que não conectou).
+    private ProfileDevice? ProfileDeviceOf(string deviceId) =>
+        Library.Devices.FirstOrDefault(d => string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+
     private AgentClient.DeviceView? ViewOf(string key) => Agent.DeviceViews.FirstOrDefault(d => d.Entry.Key == key);
 
     private List<ScreenWindow> WindowsOf(ScreenWindowKind kind) => Settings.ScreenWindows.Where(w => w.Kind == kind).ToList();
@@ -315,7 +322,7 @@
                 <MudStack Spacing="0">
                     <MudText Typo="Typo.subtitle2">@device.Name</MudText>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">
-                        @device.Entry.Width x @device.Entry.Height · perfil @(device.ProfileName ?? "—")
+                        @device.Entry.Width x @device.Entry.Height
                     </MudText>
                 </MudStack>
                 <MudChip T="string" Size="Size.Small" Color="@(device.IsOwner ? Color.Success : Color.Default)">@StateOf(device)</MudChip>
@@ -328,6 +335,7 @@
                     Editar widgets
                 </MudButton>
             </MudStack>
+            <ProfilePicker Device='@(ProfileDeviceOf(device.Entry.Key.Length == 0 ? OpenWigi.Host.Profiles.ProfileStore.PrimaryDeviceId : device.Entry.HardwareId.ToString("D")))' />
             @if (mirror is not null)
             {
                 @WindowControls(mirror)
@@ -349,6 +357,14 @@
                 <MudSelectItem Value="MonitorLayer.Normal">Como uma janela comum</MudSelectItem>
                 <MudSelectItem Value="MonitorLayer.Bottom">Atrás de todas</MudSelectItem>
             </MudSelect>
+            <MudSwitch T="bool" Value="window.Framed" ValueChanged="on => Settings.SaveScreenWindow(window with { Framed = on })"
+                       Color="Color.Primary" Disabled="@(!window.Enabled)">
+                Borda da janela
+            </MudSwitch>
+            <MudSwitch T="bool" Value="window.Rounded" ValueChanged="on => Settings.SaveScreenWindow(window with { Rounded = on })"
+                       Color="Color.Primary" Disabled="@(!window.Enabled)">
+                Cantos arredondados
+            </MudSwitch>
             <MudButton Size="Size.Small" Variant="@(editing ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.OpenWith" Disabled="@(!window.Enabled)"
                        OnClick="() => Settings.EditingScreenWindow = editing ? null : (Guid?)window.Id">
@@ -382,6 +398,10 @@
                 <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => ShowQr(p)">Mostrar QR e link</MudButton>
                 <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="() => Forget(p)">Esquecer</MudButton>
             </MudStack>
+            <ProfilePicker Device='@(ProfileDeviceOf(p.Id.ToString("D")))' />
+            <MudSwitch T="bool" Value="p.ShowWhenLocked" ValueChanged="on => Network.SetShowWhenLocked(p.Id, on)" Color="Color.Primary" Class="mt-1">
+                Com o PC bloqueado, continuar mostrando o painel (sem toque)
+            </MudSwitch>
             @(GridControls("n-" + p.Id.ToString("N"), p.Columns, p.Rows, (c, r) => Network.SetGridAsync(p.Id, c, r)))
             </MudPaper>
         }

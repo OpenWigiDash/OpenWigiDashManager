@@ -100,7 +100,7 @@ Em comum:
   primeira vez).
 - **Atalhos:** Ctrl + arrastar move a janela e Ctrl + roda do mouse muda o tamanho (o lugar é gravado quando a roda
   para). O Ctrl é lido com `GetAsyncKeyState`, porque a janela nunca tem o foco do teclado.
-- **Menu do botão direito** na própria janela: mover e ajustar, camada, editar widgets (abre o editor no perfil que a
+- **Menu do botão direito** na própria janela: mover e ajustar, mostrar borda da janela, cantos arredondados (Windows 11, pelo DWM) (moldura do Windows, como a prévia: barra de título, bordas e X, que desliga a janela), camada, editar widgets (abre o editor no perfil que a
   janela mostra; não aparece numa tela de outro PC), abrir Conexões e fechar a janela, com ícones da fonte do Windows (Segoe Fluent Icons). O toque longo não abre o menu,
   porque ele é o long-press do painel.
 
@@ -116,8 +116,29 @@ WigiDash, que continua usando o `layout.json` e a pasta `instances` da raiz. Os 
 - Monitores, celulares e outros PCs podem ter a grade escolhida em Conexões (**Grade**: automática ou colunas x
   linhas). A escolhida fica quando a tela muda de tamanho ou o celular gira; as células esticam. Ela fica na
   `ScreenWindow` (monitor) ou no `NetworkPairing` (aparelho na rede) e vai para o perfil quando o painel abre.
-- Um dispositivo pega o perfil com o id dele (`DeviceId`); sem um, o primeiro perfil do mesmo tipo sem id que
-  ninguém pegou (`ProfileStore.Match`).
+- Um dispositivo pega o perfil ligado ao id dele (`DeviceId`, `ProfileStore.Match`), de qualquer tipo. Sem nenhum,
+  ganha um perfil novo vazio (`ProfileStore.Resolve`). Perfil sem id fica guardado na biblioteca: dispositivo novo
+  não pega sozinho. Ids: `principal` (a WigiDash principal), o id de hardware (as outras do serviço),
+  `monitor-<id>` (dispositivo virtual) e o id do pareamento (aparelho na rede).
+- `profiles.json` e as pastas ficam sempre em `%AppData%\OpenWigiDash` (`ManagerPaths.Data`), qualquer que seja o
+  perfil da principal. A principal abre com a pasta do perfil dela (`ProfileStore.ResolvePrimary`): o original, com os
+  dados na raiz, enquanto ele estiver nela.
+
+### Biblioteca de perfis
+
+Como no Stream Deck, o perfil não é preso ao dispositivo. Na página **Perfis** (e no seletor **Perfil** de cada
+dispositivo em Conexões) dá para:
+
+- **Usar em** outro dispositivo (`ProfileStore.Assign`): o perfil que estava lá fica guardado; se o perfil vinha de
+  outro dispositivo, esse ganha um perfil novo vazio. O perfil passa a ter o tipo, a tela e a grade do dispositivo,
+  e widget que não couber sai da página (a cópia automática de antes de abrir guarda tudo). O painel do dispositivo
+  abre de novo (`ProfileLibrary.Reassigned`); na WigiDash principal, o manager fecha e abre de novo.
+- Criar um perfil vazio, **duplicar** (layout, widgets conhecidos e instâncias), renomear e excluir (só perfil
+  guardado; o original, com os dados na raiz, não sai).
+- **Exportar** e **importar** um `.zip`: o mesmo formato da cópia do layout (`LayoutArchive`), com `profile.json`
+  (nome, tipo, tela e grade) a mais. Uma cópia de layout sem `profile.json` também entra, como perfil da WigiDash.
+
+Renomear um dispositivo renomeia o perfil dele só se o perfil ainda tem o nome antigo do dispositivo.
 
 Os plugins carregam uma vez só (`SharedPlugins`) e todos os painéis usam o mesmo catálogo
 (`DashboardOptions.SharedPlugins`). Por isso a conta de um plugin, como a do Discord, vale para todos os
@@ -146,6 +167,11 @@ um WebSocket (`/ws?t=&w=&h=`).
   aparelho, a página reconecta com o tamanho novo.
 - **Segurança:** sem o código, o servidor recusa. Esquecer o aparelho invalida o código. A conexão é HTTP sem
   criptografia: é para a rede de casa.
+
+- **PC bloqueado:** com a sessão bloqueada (ou fora do console, na troca de usuário), cada aparelho na rede, seja
+  navegador ou outro PC pelo manager, mostra a tela de bloqueio (relógio, data, cadeado; `LockScreenRenderer`) e os
+  toques são descartados, como na WigiDash. Em Conexões, "Com o PC bloqueado, continuar mostrando o painel (sem toque)"
+  (`NetworkPairing.ShowWhenLocked`) deixa o painel à mostra, ainda sem toque. O App avisa pelo `SessionSwitch` do Windows.
 
 ## Ainda não
 
