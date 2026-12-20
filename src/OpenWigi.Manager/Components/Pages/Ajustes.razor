@@ -15,10 +15,10 @@
         <MudSelect T="DeviceKind" Label="Aparelho ativo" Value="Agent.Device.Kind" ValueChanged="SelectDevice"
                    Variant="Variant.Outlined" Dense="true" Disabled="@(Agent.Status is AgentStatus.NoService)" Class="mb-1">
             <MudSelectItem Value="DeviceKind.Usb">@UsbLabel</MudSelectItem>
-            <MudSelectItem Value="DeviceKind.Virtual">WigiDash virtual</MudSelectItem>
+            <MudSelectItem Value="DeviceKind.Virtual">Emulador de WigiDash</MudSelectItem>
         </MudSelect>
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
-            O virtual é para quem não tem o aparelho: a tela aparece na prévia e o mouse nela vira toque.
+            O emulador é para quem não tem o aparelho: a tela aparece na prévia e o mouse nela vira toque.
             A escolha vale para todos os usuários deste PC. Com a tela em outra sessão, só quem está com ela troca.
         </MudText>
         <MudSwitch T="bool" Value="@(Agent.ShowSessionsOnServiceScreen ?? true)" ValueChanged="SetShowSessions" Color="Color.Primary"
@@ -41,7 +41,7 @@
     <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Outros dispositivos</MudText>
         <MudText Typo="Typo.body2" Class="mb-2">
-            WigiDash a mais, monitores, celulares, outros PCs e as telas que este PC mostra de outros PCs ficam em Conexões.
+            WigiDash a mais, dispositivos virtuais (janelas nos monitores), aparelhos na rede, emuladores e as telas que este PC mostra de outros PCs ficam em Conexões.
         </MudText>
         <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="/conexoes" StartIcon="@Icons.Material.Filled.Devices">Abrir Conexões</MudButton>
     </MudPaper>

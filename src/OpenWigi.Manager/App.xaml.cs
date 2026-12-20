@@ -350,7 +350,7 @@ public partial class App : System.Windows.Application
     // As janelas abertas nos monitores, pelo id da ScreenWindow: a janela, o que ela mostra e a "forma" com que foi
     // aberta (mudou a forma, ela abre de novo).
     private sealed record OpenScreen(MonitorWindow Window, IScreenSource Source,
-        (ScreenWindowKind Kind, int Width, int Height, string? Target, int Columns, int Rows) Shape);
+        (ScreenWindowKind Kind, int Width, int Height, string? Target, int Columns, int Rows) Shape, string Name);
 
     private readonly Dictionary<Guid, OpenScreen> _screens = [];
     private bool _updatingMonitor;
@@ -474,7 +474,7 @@ public partial class App : System.Windows.Application
                 ShowMainWindow("/widgets");
             };
             var monitor = new MonitorWindow(source, settings, window.Id, window.Name, route => ShowMainWindow(route), editWidgets);
-            open = new OpenScreen(monitor, source, shape);
+            open = new OpenScreen(monitor, source, shape, window.Name);
             _screens[window.Id] = open;
             var id = window.Id;
             monitor.Closed += (_, _) =>
@@ -488,6 +488,24 @@ public partial class App : System.Windows.Application
                 settings.EditingScreenWindow = window.Id; // avisa de novo, e a próxima rodada aplica
                 return;
             }
+        }
+        // Renomeado em Conexões: o monitor próprio muda de nome no seletor do editor e no perfil, sem abrir de novo.
+        if (open.Name != window.Name)
+        {
+            if (open.Source is LocalDevice renamed)
+            {
+                _services!.GetRequiredService<AgentClient>().RegisterLocal(renamed.Key, window.Name, window.Name, renamed.Host);
+                var store = new OpenWigi.Host.Profiles.ProfileStore(_services!.GetRequiredService<DashboardHost>().Options.DataDirectory);
+                var profiles = store.Load().ToList();
+                var index = profiles.FindIndex(p => p.Id == renamed.Profile.Id);
+                if (index >= 0)
+                {
+                    profiles[index] = profiles[index] with { Name = window.Name };
+                    store.Save(profiles);
+                }
+            }
+            open = open with { Name = window.Name };
+            _screens[window.Id] = open;
         }
         open.Window.Apply(window, editing);
     }

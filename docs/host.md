@@ -64,8 +64,10 @@ As coordenadas chegam relativas ao widget.
 Tudo o que liga este PC a outras telas fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`), em
 duas partes:
 
-- **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais, Monitores deste PC,
-  e Outros PCs e celulares na rede. Cada linha abre o editor no perfil do dispositivo (**Editar widgets**).
+- **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais (janelas nos
+  monitores), Dispositivos na rede (qualquer aparelho com navegador). Cada linha abre o editor no perfil do dispositivo
+  (**Editar widgets**) e tem um lápis para renomear. Os formulários de adicionar só abrem no botão. No fim, recolhida,
+  fica **Emuladores de WigiDash (para testes)**: as WigiDash simuladas pelo serviço (no código, `DeviceKind.Virtual`).
 - **Este PC exibe** (outro PC desenha, este só mostra): as telas de outros PCs, cada uma numa janela.
 
 Os dois papéis valem ao mesmo tempo. As janelas ficam em `manager.json` como uma lista de `ScreenWindow` (id, tipo,
@@ -79,12 +81,12 @@ O que ela mostra vem do tipo (`ScreenWindowKind`):
 - **Espelho** (`Mirror`, o "Espelhar numa janela" de uma WigiDash USB ou virtual): a prévia que o serviço manda
   daquele dispositivo (`PreviewFrame`, em `ForDevice` para os a mais), com a proporção da WigiDash. O toque vira
   `EmulatedTouch` no aparelho. Só tem imagem enquanto este usuário está com a tela dele.
-- **Monitor deste PC** (`Monitor`): um dispositivo do manager (`LocalDevice`), com perfil `Monitor` preso à janela
+- **Dispositivo virtual** (`Monitor`): um dispositivo do manager (`LocalDevice`), com perfil `Monitor` preso à janela
   (`monitor-<id>`), a tela do tamanho da janela em pixels físicos e painel próprio com os plugins do principal. O
   toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Mudar o tamanho refaz a grade (widget que não
   couber sai; a cópia do layout fica em `backups`). Pode haver vários monitores.
 - **Tela de outro PC** (`Remote`): este PC vira um dispositivo pareado do outro. O alvo é o link de pareamento de lá
-  (Conexões > Outros PCs > Mostrar link). A `RemoteScreenSource` abre o mesmo WebSocket da página do navegador, com
+  (Conexões > Dispositivos na rede > Mostrar QR e link). A `RemoteScreenSource` abre o mesmo WebSocket da página do navegador, com
   a tela do tamanho da janela; os widgets rodam no outro PC, e daqui só sai o toque. Cai e volta sozinha.
 
 Em comum:
@@ -96,8 +98,10 @@ Em comum:
   desligado: a janela some e volta quando ele volta (`DisplaySettingsChanged`).
 - **Mover e ajustar** só no modo de edição, uma janela por vez (`ManagerSettings.EditingScreenWindow`; automático na
   primeira vez).
+- **Atalhos:** Ctrl + arrastar move a janela e Ctrl + roda do mouse muda o tamanho (o lugar é gravado quando a roda
+  para). O Ctrl é lido com `GetAsyncKeyState`, porque a janela nunca tem o foco do teclado.
 - **Menu do botão direito** na própria janela: mover e ajustar, camada, editar widgets (abre o editor no perfil que a
-  janela mostra; não aparece numa tela de outro PC), abrir Conexões e fechar a janela. O toque longo não abre o menu,
+  janela mostra; não aparece numa tela de outro PC), abrir Conexões e fechar a janela, com ícones da fonte do Windows (Segoe Fluent Icons). O toque longo não abre o menu,
   porque ele é o long-press do painel.
 
 ## Perfis por dispositivo
@@ -130,7 +134,7 @@ todos, abre o editor no perfil de cada um e liga até quatro WigiDash virtuais a
 ## Celular e outro PC na rede
 
 Com **Deixar celulares e outros PCs da rede serem dispositivos** (página Conexões), o manager abre um servidor
-na porta 47800 (`NetworkDevices`). **Parear PC** ou **Parear celular** cria um código e mostra o QR com o link
+na porta 47800 (`NetworkDevices`). **Parear dispositivo** cria um código e mostra o QR com o link
 `http://<ip-do-pc>:47800/?t=<código>`. A página que abre é só HTML e JavaScript: um canvas do tamanho da tela de lá e
 um WebSocket (`/ws?t=&w=&h=`).
 
