@@ -91,6 +91,14 @@ Os plugins carregam uma vez só (`SharedPlugins`) e todos os painéis usam o mes
 (`DashboardOptions.SharedPlugins`). Por isso a conta de um plugin, como a do Discord, vale para todos os
 dispositivos; as instâncias e as configurações delas são de cada perfil.
 
+## Vários dispositivos no manager
+
+O `AgentClient` abre um painel (`DashboardHost`) para cada dispositivo a mais que o serviço lista, com o perfil
+dele (`ProfileStore.Match` pelo id do aparelho; dispositivo novo ganha um perfil só dele). Os painéis a mais usam os
+plugins do principal (`DashboardHost.Plugins`) e mandam os pixels em `ForDevice`. A página **Dispositivos** lista
+todos, abre o editor no perfil de cada um e liga até quatro WigiDash virtuais a mais para teste. No editor, o seletor
+**Dispositivo** troca o perfil que está sendo editado.
+
 ## Ainda não
 
 A central de ações e gatilhos (fase 7) só registra em log, e a tela de configurações em Razor chega na

@@ -75,14 +75,14 @@ public sealed class PreviewWindow : Window
 
         _agent.PreviewChanged += OnPreview;
         _agent.Changed += OnStatus;
-        _agent.Dashboard.PageChanged += OnStatus;
+        _agent.Primary.PageChanged += OnStatus;
         OnPreview();
         OnStatus();
         Closed += (_, _) =>
         {
             _agent.PreviewChanged -= OnPreview;
             _agent.Changed -= OnStatus;
-            _agent.Dashboard.PageChanged -= OnStatus;
+            _agent.Primary.PageChanged -= OnStatus;
         };
         // Abre já na proporção do aparelho (a altura da barra de baixo só é conhecida depois do layout).
         ContentRendered += (_, _) => Height = ActualHeight - _screen.ActualHeight + _screen.ActualWidth / Ratio;
@@ -99,7 +99,7 @@ public sealed class PreviewWindow : Window
 // A página da prévia é a do aparelho e a do editor: mostra qual é, junto com o estado da tela.
     private void OnStatus() => Dispatcher.BeginInvoke(() =>
     {
-        var page = _agent.Dashboard.Layout.Pages.ElementAtOrDefault(_agent.Dashboard.CurrentPage)?.Name;
+        var page = _agent.Primary.Layout.Pages.ElementAtOrDefault(_agent.Primary.CurrentPage)?.Name;
         _status.Text = page is null ? _agent.Reason : $"{page} · {_agent.Reason}";
     });
 

@@ -15,13 +15,20 @@ public sealed class SharedPlugins : IAsyncDisposable, IWidgetHostFactory
     private readonly TimeProvider _time;
     private readonly WidgetTheme _theme;
 
-    private SharedPlugins(ILoggerFactory loggerFactory, TimeProvider time, WidgetTheme theme)
+    private SharedPlugins(ILoggerFactory loggerFactory, TimeProvider time, WidgetTheme theme, PluginCatalog? catalog = null)
     {
         _loggerFactory = loggerFactory;
         _time = time;
         _theme = theme;
-        Catalog = new PluginCatalog(loggerFactory);
+        Catalog = catalog ?? new PluginCatalog(loggerFactory);
     }
+
+    /// <summary>
+    /// Divide com outros painéis um catálogo que já foi carregado (o do painel principal). Quem carregou continua
+    /// dono: este objeto não deve ser descartado.
+    /// </summary>
+    internal static SharedPlugins Of(PluginCatalog catalog, ILoggerFactory loggerFactory, TimeProvider time, WidgetTheme theme) =>
+        new(loggerFactory, time, theme, catalog);
 
     public PluginCatalog Catalog { get; }
 

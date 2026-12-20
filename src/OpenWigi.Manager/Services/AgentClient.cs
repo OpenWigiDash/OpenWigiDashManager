@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,6 +10,10 @@ using Microsoft.Extensions.Logging;
 using OpenWigi.Device.Protocol;
 using OpenWigi.Host;
 using OpenWigi.Host.Display;
+using DeviceProfile = OpenWigi.Host.Profiles.DeviceProfile;
+using ProfileStore = OpenWigi.Host.Profiles.ProfileStore;
+using IpcDeviceKind = OpenWigi.Ipc.DeviceKind;
+using ProfileKind = OpenWigi.Host.Profiles.DeviceKind;
 using OpenWigi.Ipc;
 
 namespace OpenWigi.Manager.Services;
@@ -38,16 +43,71 @@ public sealed class AgentClient : IAsyncDisposable
 
     private readonly ManagerSettings _settings;
 
+    private readonly ILoggerFactory _loggerFactory;
+
     public AgentClient(ILoggerFactory loggerFactory, ManagerSettings settings)
     {
+        _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<AgentClient>();
         _settings = settings;
     }
 
-    /// <summary>O painel de widgets. Ligado depois de criado, porque ele usa o <see cref="Sink"/> deste cliente.</summary>
-    public DashboardHost Dashboard { get; private set; } = null!;
+    /// <summary>O painel do dispositivo principal. Ligado depois de criado, porque ele usa o <see cref="Sink"/> deste cliente.</summary>
+    public DashboardHost Primary { get; private set; } = null!;
 
-    public void Attach(DashboardHost dashboard) => Dashboard = dashboard;
+    /// <summary>O painel que o editor mostra: o do dispositivo escolhido em <see cref="SelectEditing"/>, ou o principal.</summary>
+    public DashboardHost Dashboard => _extras.TryGetValue(EditingKey, out var extra) ? extra.Host : Primary;
+
+    public void Attach(DashboardHost dashboard) => Primary = dashboard;
+
+    /// <summary>Chave do dispositivo que o editor mostra (<see cref="DeviceEntry.Key"/>; vazia = o principal).</summary>
+    public string EditingKey { get; private set; } = string.Empty;
+
+    /// <summary>Escolhe o dispositivo do editor. Chave que não tem painel volta ao principal.</summary>
+    public void SelectEditing(string key)
+    {
+        EditingKey = _extras.ContainsKey(key) ? key : string.Empty;
+        Changed?.Invoke();
+    }
+
+    // Os painéis dos dispositivos a mais, pela chave, e o que o serviço disse de cada um (mesmo antes do painel existir).
+    private readonly Dictionary<string, ExtraDashboard> _extras = [];
+    private readonly Dictionary<string, (DeviceStatus Status, bool IsOwner)> _extraState = [];
+    private readonly SemaphoreSlim _extrasGate = new(1, 1);
+
+    private sealed record ExtraDashboard(DeviceEntry Entry, DeviceProfile Profile, DashboardHost Host);
+
+    /// <summary>Um dispositivo como a UI mostra: o que o serviço diz e o perfil que o manager deu a ele.</summary>
+    public sealed record DeviceView(DeviceEntry Entry, string Name, string? ProfileName, bool IsOwner, bool HasDashboard);
+
+    /// <summary>Os dispositivos, o principal primeiro, para a página Dispositivos e o seletor do editor.</summary>
+    public IReadOnlyList<DeviceView> DeviceViews
+    {
+        get
+        {
+            var views = new List<DeviceView>();
+            var usb = 0;
+            var virtuals = 0;
+            foreach (var entry in Devices)
+            {
+                var name = entry.Key == string.Empty
+                    ? entry.Kind == IpcDeviceKind.Virtual ? "WigiDash virtual (principal)" : "WigiDash (principal)"
+                    : entry.Kind == IpcDeviceKind.Virtual ? $"WigiDash virtual {++virtuals}" : $"WigiDash {++usb + 1}";
+                if (entry.Key == string.Empty)
+                    views.Add(new DeviceView(entry, name, ProfileStore.Default.Name, Status == AgentStatus.Owner, true));
+                else
+                {
+                    _extras.TryGetValue(entry.Key, out var extra);
+                    _extraState.TryGetValue(entry.Key, out var state);
+                    views.Add(new DeviceView(entry, name, extra?.Profile.Name, state.IsOwner, extra is not null));
+                }
+            }
+            return views;
+        }
+    }
+
+    /// <summary>Pede ao serviço <paramref name="count"/> WigiDash virtuais a mais, para testar vários dispositivos.</summary>
+    public Task SetExtraVirtualDevicesAsync(int count) => SendAsync(new SetExtraVirtualDevices(count));
     public AgentStatus Status { get; private set; } = AgentStatus.NoService;
     public string Reason { get; private set; } = "Procurando o serviço OpenWigiDash";
     public DeviceStatus Device { get; private set; } = DeviceStatus.Disconnected;
@@ -123,6 +183,10 @@ public sealed class AgentClient : IAsyncDisposable
             {
             }
         }
+        // Os painéis a mais usam os plugins do principal: saem antes dele.
+        foreach (var extra in _extras.Values.ToList())
+            await DisposeExtraAsync(extra);
+        _extras.Clear();
     }
 
     private async Task RunAsync(CancellationToken cancellationToken)
@@ -144,8 +208,10 @@ public sealed class AgentClient : IAsyncDisposable
 
             _connection = null;
             ShowSessionsOnServiceScreen = null;
-            if (Dashboard.IsActive)
-                await Dashboard.ActivateAsync(false, CancellationToken.None);
+            Devices = [];
+            await SyncExtrasAsync(CancellationToken.None);
+            if (Primary.IsActive)
+                await Primary.ActivateAsync(false, CancellationToken.None);
             Set(AgentStatus.NoService, "Serviço OpenWigiDash não encontrado. Ele está instalado e rodando?");
             try
             {
@@ -179,7 +245,7 @@ public sealed class AgentClient : IAsyncDisposable
                         welcome.Device.Connected ? "Aguardando a tela" : NoDeviceReason);
                     break;
                 case Ownership ownership:
-                    await Dashboard.ActivateAsync(ownership.IsOwner, cancellationToken);
+                    await Primary.ActivateAsync(ownership.IsOwner, cancellationToken);
                     Set(ownership.IsOwner ? AgentStatus.Owner : Device.Connected ? AgentStatus.Waiting : AgentStatus.NoDevice,
                         ownership.Reason);
                     break;
@@ -191,7 +257,7 @@ public sealed class AgentClient : IAsyncDisposable
                         Changed?.Invoke();
                     break;
                 case Gesture gesture:
-                    _ = Dashboard.HandleGestureAsync(gesture.Event, cancellationToken);
+                    _ = Primary.HandleGestureAsync(gesture.Event, cancellationToken);
                     break;
                 case BrightnessReport brightness:
                     // O aparelho pode ter voltado ao padrão dele (religado, outro usuário mexeu): vale a escolha deste usuário.
@@ -219,7 +285,11 @@ public sealed class AgentClient : IAsyncDisposable
                     break;
                 case DeviceList list:
                     Devices = list.Devices;
+                    await SyncExtrasAsync(cancellationToken);
                     Changed?.Invoke();
+                    break;
+                case ForDevice envelope:
+                    await HandleExtraAsync(envelope, cancellationToken);
                     break;
                 case PreviewFrame frame:
                     Preview = frame.Pixels;
@@ -243,18 +313,133 @@ public sealed class AgentClient : IAsyncDisposable
         Changed?.Invoke();
     }
 
-    private sealed class ConnectionSink(AgentClient client) : IDisplaySink
+    /// <summary>
+    /// Cria os painéis dos dispositivos a mais que apareceram (com o perfil de cada um) e descarta os que sumiram.
+    /// Dispositivo que ainda não tem id (WigiDash a mais que não conectou) fica sem painel até ter.
+    /// </summary>
+    private async Task SyncExtrasAsync(CancellationToken cancellationToken)
+    {
+        await _extrasGate.WaitAsync(cancellationToken);
+        try
+        {
+            var wanted = Devices.Where(d => d.Key != string.Empty && d.HardwareId != Guid.Empty).ToDictionary(d => d.Key);
+            foreach (var (key, extra) in _extras.ToList())
+            {
+                if (wanted.TryGetValue(key, out var entry) && entry.HardwareId == extra.Entry.HardwareId)
+                {
+                    _extras[key] = extra with { Entry = entry };
+                    continue;
+                }
+                _extras.Remove(key);
+                await DisposeExtraAsync(extra);
+            }
+            foreach (var key in _extraState.Keys.Where(k => !Devices.Any(d => d.Key == k)).ToList())
+                _extraState.Remove(key);
+            if (!_extras.ContainsKey(EditingKey))
+                EditingKey = string.Empty;
+
+            foreach (var entry in wanted.Values.Where(e => !_extras.ContainsKey(e.Key)))
+            {
+                try
+                {
+                    var extra = await CreateExtraAsync(entry, cancellationToken);
+                    _extras[entry.Key] = extra;
+                    if (_extraState.TryGetValue(entry.Key, out var state) && state.IsOwner)
+                        await extra.Host.ActivateAsync(true, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogError(ex, "Não deu para abrir o painel do dispositivo {Key}", entry.Key);
+                }
+            }
+        }
+        finally
+        {
+            _extrasGate.Release();
+        }
+    }
+
+    private async Task<ExtraDashboard> CreateExtraAsync(DeviceEntry entry, CancellationToken cancellationToken)
+    {
+        var store = new ProfileStore(Primary.Options.DataDirectory);
+        var profiles = store.Load().ToList();
+        var taken = _extras.Values.Select(e => e.Profile.Id).Append(ProfileStore.DefaultId).ToHashSet();
+        var deviceId = entry.HardwareId.ToString("D");
+        if (ProfileStore.Match(profiles, ProfileKind.WigiDash, deviceId, taken) is not { } profile)
+        {
+            // Dispositivo novo: ganha um perfil só dele, preso ao id, para voltar o mesmo depois.
+            var number = profiles.Count(p => p.Kind == ProfileKind.WigiDash) + 1;
+            profile = new DeviceProfile
+            {
+                Name = entry.Kind == IpcDeviceKind.Virtual ? $"WigiDash virtual {number}" : $"WigiDash {number}",
+                Kind = ProfileKind.WigiDash,
+                DeviceId = deviceId,
+            };
+            profiles.Add(profile);
+            store.Save(profiles);
+            _logger.LogInformation("Perfil novo {Profile} para o dispositivo {Key}", profile.Name, entry.Key);
+        }
+
+        var template = Primary.Options with { SharedPlugins = Primary.Plugins };
+        var host = new DashboardHost(store.OptionsFor(profile, template), new ConnectionSink(this, entry.Key), _loggerFactory);
+        await host.StartAsync(cancellationToken);
+        _logger.LogInformation("Painel do dispositivo {Key} aberto com o perfil {Profile}", entry.Key, profile.Name);
+        return new ExtraDashboard(entry, profile, host);
+    }
+
+    private async Task DisposeExtraAsync(ExtraDashboard extra)
+    {
+        try
+        {
+            await extra.Host.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Falha ao fechar o painel do dispositivo {Key}", extra.Entry.Key);
+        }
+    }
+
+    /// <summary>Mensagem do serviço sobre um dispositivo a mais: posse, estado e toques vão ao painel dele.</summary>
+    private async Task HandleExtraAsync(ForDevice envelope, CancellationToken cancellationToken)
+    {
+        _extraState.TryGetValue(envelope.Device, out var state);
+        _extras.TryGetValue(envelope.Device, out var extra);
+        switch (envelope.Message)
+        {
+            case Welcome welcome:
+                _extraState[envelope.Device] = state with { Status = welcome.Device };
+                break;
+            case DeviceStatus status:
+                _extraState[envelope.Device] = state with { Status = status };
+                break;
+            case Ownership ownership:
+                _extraState[envelope.Device] = state with { IsOwner = ownership.IsOwner };
+                if (extra is not null)
+                    await extra.Host.ActivateAsync(ownership.IsOwner, cancellationToken);
+                break;
+            case Gesture gesture when extra is not null:
+                _ = extra.Host.HandleGestureAsync(gesture.Event, cancellationToken);
+                return;
+            default:
+                return;
+        }
+        Changed?.Invoke();
+    }
+
+    private sealed class ConnectionSink(AgentClient client, string device = "") : IDisplaySink
     {
         public async ValueTask WriteAsync(int page, int byteOffset, ReadOnlyMemory<byte> rgb565, CancellationToken cancellationToken)
         {
             if (client._connection is { } c)
-                await c.SendAsync(new Frame(page, byteOffset, rgb565.ToArray()), cancellationToken);
+                await c.SendAsync(Wrap(new Frame(page, byteOffset, rgb565.ToArray())), cancellationToken);
         }
 
         public async ValueTask ShowAsync(int page, Transition transition, CancellationToken cancellationToken)
         {
             if (client._connection is { } c)
-                await c.SendAsync(new ShowPage(page, transition), cancellationToken);
+                await c.SendAsync(Wrap(new ShowPage(page, transition)), cancellationToken);
         }
+
+        private IpcMessage Wrap(IpcMessage message) => device.Length == 0 ? message : new ForDevice(device, message);
     }
 }

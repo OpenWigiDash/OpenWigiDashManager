@@ -23,6 +23,20 @@
         </MudButton>
     </MudStack>
 
+    @if (Agent.DeviceViews.Count(d => d.HasDashboard) > 1)
+    {
+        @* Vários dispositivos: o editor mostra o perfil de um por vez. *@
+        <MudSelect T="string" Label="Dispositivo" Value="Agent.EditingKey" ValueChanged="SelectDevice"
+                   Variant="Variant.Outlined" Dense="true" Style="max-width: 420px">
+            @foreach (var device in Agent.DeviceViews.Where(d => d.HasDashboard))
+            {
+                <MudSelectItem Value="device.Entry.Key">
+                    @DeviceOption(device)
+                </MudSelectItem>
+            }
+        </MudSelect>
+    }
+
     @* O que era o Painel: estado do aparelho e da tela, numa faixa compacta. *@
     <MudPaper Class="px-3 py-2" Outlined="true">
         <MudGrid Spacing="1">
@@ -599,11 +613,44 @@
     private LayoutPage? CurrentPage => Dashboard.Layout.Pages.ElementAtOrDefault(_page);
     private WidgetPlacement? Selected => CurrentPage?.Widgets.FirstOrDefault(w => w.InstanceId == _selected);
 
+    // O painel cujos avisos este editor segue: troca quando a pessoa escolhe outro dispositivo.
+    private DashboardHost? _watched;
+
+    private void Watch()
+    {
+        if (ReferenceEquals(_watched, Dashboard))
+            return;
+        if (_watched is not null)
+        {
+            _watched.LayoutChanged -= Refresh;
+            _watched.PageChanged -= OnPageChanged;
+        }
+        _watched = Dashboard;
+        _watched.LayoutChanged += Refresh;
+        _watched.PageChanged += OnPageChanged;
+        _selected = null;
+    }
+
+    private static string DeviceOption(AgentClient.DeviceView device) =>
+        device.ProfileName is { } profile && profile != device.Name ? $"{device.Name} · perfil {profile}" : device.Name;
+
+    private void SelectDevice(string? key)
+    {
+        Agent.SelectEditing(key ?? string.Empty);
+        Watch();
+        StateHasChanged();
+    }
+
+    private void OnAgentChanged() => InvokeAsync(() =>
+    {
+        Watch();
+        StateHasChanged();
+    });
+
     protected override void OnInitialized()
     {
-        Dashboard.LayoutChanged += Refresh;
-        Dashboard.PageChanged += OnPageChanged;
-        Agent.Changed += Refresh;
+        Watch();
+        Agent.Changed += OnAgentChanged;
         Settings.Changed += Refresh;
         Store.Changed += Refresh;
     }
@@ -1244,9 +1291,12 @@
 
     public async ValueTask DisposeAsync()
     {
-        Dashboard.LayoutChanged -= Refresh;
-        Dashboard.PageChanged -= OnPageChanged;
-        Agent.Changed -= Refresh;
+        if (_watched is not null)
+        {
+            _watched.LayoutChanged -= Refresh;
+            _watched.PageChanged -= OnPageChanged;
+        }
+        Agent.Changed -= OnAgentChanged;
         Settings.Changed -= Refresh;
         Store.Changed -= Refresh;
         try
