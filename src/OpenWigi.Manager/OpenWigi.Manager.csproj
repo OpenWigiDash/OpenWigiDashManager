@@ -33,6 +33,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.0.120" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.7" />
     <PackageReference Include="MudBlazor" Version="9.11.0" />
+    <!-- GHSA-rqwp-67g9-2w53: o Blazor puxa Microsoft.Extensions.Validation < 10.0.16 (vulnerável). -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
   </ItemGroup>
 
 </Project>

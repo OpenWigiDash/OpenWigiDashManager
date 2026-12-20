@@ -59,6 +59,22 @@ X/Y chegam relativos à área de conteúdo e presos dentro dela.
 
 As coordenadas chegam relativas ao widget.
 
+## Janela no monitor
+
+Ajustes > Janela no monitor mostra a tela do aparelho numa janela sem borda, presa a um ponto de um monitor
+(`src/OpenWigi.Manager/MonitorWindow.cs`). Por enquanto é um espelho: usa a mesma cópia da tela que a prévia
+(o `PreviewFrame` do serviço) e só tem imagem enquanto este usuário está com a tela.
+
+- **Sem roubar foco:** `WS_EX_NOACTIVATE` + `MA_NOACTIVATE`, fora da barra de tarefas e do Alt+Tab (`WS_EX_TOOLWINDOW`).
+  O clique ou o toque vira toque no painel, e o teclado continua na janela em que a pessoa estava.
+- **Camada:** sempre por cima, normal, ou atrás de todas as janelas (o `WM_WINDOWPOSCHANGING` devolve a janela ao fundo).
+- **Lugar:** gravado em `manager.json` pelo caminho do monitor no Windows e relativo ao canto dele, em pixels físicos.
+  Monitor desligado: a janela some e volta quando ele volta (`DisplaySettingsChanged`).
+- **Mover e redimensionar** só no modo de edição (Ajustes, ou automático na primeira vez). Redimensionar mantém a
+  proporção da tela do aparelho.
+
+O plano é a janela virar um dispositivo próprio, com a grade que couber nela: ver a fase multidispositivo.
+
 ## Ainda não
 
 A central de ações e gatilhos (fase 7) só registra em log, e a tela de configurações em Razor chega na

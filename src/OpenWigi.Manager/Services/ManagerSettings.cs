@@ -19,7 +19,7 @@ public sealed class ManagerSettings
     private sealed record Stored(bool DarkMode = true, int? Brightness = null, bool ShowWidgetNames = true, bool StartWithWindows = true,
         WindowPlacement? Window = null, bool CheckPluginUpdates = true, DateTimeOffset? LastPluginUpdateCheck = null,
         bool CheckAppUpdates = true, bool BetaAppUpdates = false, DateTimeOffset? LastAppUpdateCheck = null, string? NotifiedAppUpdate = null,
-        WidgetGrouping AddWidgetGrouping = WidgetGrouping.None);
+        WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, MonitorWindowOptions? MonitorWindow = null);
 
     /// <summary>Onde a janela estava ao fechar: posição e tamanho fora do maximizado, e se estava maximizada.</summary>
     public sealed record WindowPlacement(double Left, double Top, double Width, double Height, bool Maximized);
@@ -144,6 +144,43 @@ public sealed class ManagerSettings
             Changed?.Invoke();
         }
     }
+
+    /// <summary>Janela no monitor (espelho da tela do aparelho): ligada, camada e onde fica.</summary>
+    public MonitorWindowOptions MonitorWindow
+    {
+        get => _stored.MonitorWindow ?? new();
+        set
+        {
+            if (MonitorWindow == value)
+                return;
+            _stored = _stored with { MonitorWindow = value };
+            Save();
+            MonitorWindowChanged?.Invoke();
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// A janela no monitor está no modo de mover e redimensionar. Não fica gravado: o manager sempre abre com
+    /// a janela fixa, e o clique nela vira toque.
+    /// </summary>
+    public bool MonitorWindowEditing
+    {
+        get => _monitorWindowEditing;
+        set
+        {
+            if (_monitorWindowEditing == value)
+                return;
+            _monitorWindowEditing = value;
+            MonitorWindowChanged?.Invoke();
+            Changed?.Invoke();
+        }
+    }
+
+    private bool _monitorWindowEditing;
+
+    /// <summary>Mudou a janela no monitor (ligada, camada, lugar ou modo de edição). Vem da thread de quem mudou.</summary>
+    public event Action? MonitorWindowChanged;
 
     /// <summary>Nome dos widgets por cima da prévia no editor. Desligado, o tile mostra só o que vai para o aparelho.</summary>
     public bool ShowWidgetNames
@@ -287,3 +324,31 @@ public enum WidgetGrouping
     /// <summary>Por categoria do widget. Ainda não existe no SDK: fica para quando os plugins declararem.</summary>
     Category,
 }
+
+/// <summary>Onde a janela no monitor fica em relação às outras janelas.</summary>
+public enum MonitorLayer
+{
+    /// <summary>Sempre por cima das outras janelas.</summary>
+    Topmost,
+
+    /// <summary>Como uma janela qualquer: fica por baixo da que estiver sendo usada.</summary>
+    Normal,
+
+    /// <summary>Atrás de todas as janelas, como um enfeite da área de trabalho.</summary>
+    Bottom,
+}
+
+/// <param name="Enabled">A janela está aberta.</param>
+/// <param name="Layer">Camada da janela.</param>
+/// <param name="Placement">Monitor e lugar dentro dele; null = nunca foi posta, abre no monitor principal.</param>
+public sealed record MonitorWindowOptions(bool Enabled = false, MonitorLayer Layer = MonitorLayer.Topmost,
+    MonitorPlacement? Placement = null);
+
+/// <summary>
+/// Lugar da janela no monitor, em pixels físicos e relativo ao canto do monitor, para ela voltar ao mesmo
+/// ponto mesmo que os monitores mudem de ordem ou de posição na área de trabalho.
+/// </summary>
+/// <param name="MonitorId">Caminho do monitor no Windows (o mesmo enquanto ele estiver na mesma porta).</param>
+/// <param name="MonitorName">Nome do monitor quando foi posta, para mostrar em Ajustes.</param>
+public sealed record MonitorPlacement(string MonitorId, string MonitorName, int X, int Y, int Width, int Height);
+

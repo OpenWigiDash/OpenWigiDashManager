@@ -1,0 +1,354 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
+using OpenWigi.Device.Protocol;
+using OpenWigi.Manager.Services;
+
+namespace OpenWigi.Manager;
+
+/// <summary>
+/// A tela do aparelho numa janela sem borda, presa a um ponto de um monitor: um "WigiDash no monitor".
+/// Por enquanto é um espelho: mostra a mesma cópia da tela que a prévia, e o clique ou o toque nela vira
+/// toque no painel, como se fosse no aparelho.
+/// </summary>
+/// <remarks>
+/// Não rouba o foco: a janela tem <c>WS_EX_NOACTIVATE</c> e responde <c>MA_NOACTIVATE</c> ao clique, então quem
+/// estava digitando em outra janela continua nela. Também fica fora da barra de tarefas e do Alt+Tab
+/// (<c>WS_EX_TOOLWINDOW</c>). Mover e redimensionar só no modo de edição (Ajustes), para um toque não virar arrasto.
+/// O lugar é guardado pelo monitor, não pela área de trabalho: se o monitor sair, a janela some e volta com ele.
+/// </remarks>
+public sealed class MonitorWindow : Window
+{
+    private readonly AgentClient _agent;
+    private readonly ManagerSettings _settings;
+    private readonly WriteableBitmap _bitmap = new(WigiDashProtocol.Width, WigiDashProtocol.Height, 96, 96, PixelFormats.Bgr565, null);
+    private readonly Image _image;
+    private readonly TextBlock _status;
+    private readonly Border _editFrame;
+    private IntPtr _hwnd;
+    private bool _pressed;
+    private bool _editing;
+    private MonitorLayer _layer;
+
+    public MonitorWindow(AgentClient agent, ManagerSettings settings)
+    {
+        _agent = agent;
+        _settings = settings;
+        Title = "OpenWigiDash — monitor";
+        Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/openwigidash.ico"));
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.CanResize;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Background = Brushes.Black;
+        Width = WigiDashProtocol.Width / 2.0;
+        Height = WigiDashProtocol.Height / 2.0;
+
+        // Segurar o dedo não pode virar clique direito, nem o Windows desenhar o círculo do toque: o painel
+        // tem o próprio long-press.
+        Stylus.SetIsPressAndHoldEnabled(this, false);
+        Stylus.SetIsFlicksEnabled(this, false);
+        Stylus.SetIsTapFeedbackEnabled(this, false);
+        Stylus.SetIsTouchFeedbackEnabled(this, false);
+
+        _image = new Image { Source = _bitmap, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
+
+        _status = new TextBlock
+        {
+            Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xCB, 0xD3)),
+            Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x12, 0x13, 0x18)),
+            Padding = new Thickness(10, 6, 10, 6),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var done = new Button { Content = "Concluir", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 8, 0, 0) };
+        done.Click += (_, _) => _settings.MonitorWindowEditing = false;
+        var hint = new TextBlock
+        {
+            Text = "Arraste para mover. Puxe as bordas para mudar o tamanho.",
+            Foreground = Brushes.White,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+        };
+        var editPanel = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(0xC0, 0x12, 0x13, 0x18)),
+            Margin = new Thickness(12),
+        };
+        editPanel.Children.Add(hint);
+        editPanel.Children.Add(done);
+        _editFrame = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x5B, 0x8D, 0xEF)),
+            BorderThickness = new Thickness(2),
+            Background = Brushes.Transparent,
+            Child = editPanel,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var root = new Grid();
+        root.Children.Add(_image);
+        root.Children.Add(_status);
+        root.Children.Add(_editFrame);
+        Content = root;
+
+        root.MouseLeftButtonDown += OnPress;
+        root.MouseMove += (_, e) => { if (_pressed) Touch(TouchContact.Down, e); };
+        root.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!_pressed)
+                return;
+            _pressed = false;
+            root.ReleaseMouseCapture();
+            Touch(TouchContact.Up, e);
+        };
+        root.LostMouseCapture += (_, _) => _pressed = false;
+
+        _agent.PreviewChanged += OnPreview;
+        _agent.Changed += OnStatus;
+        Closed += (_, _) =>
+        {
+            _agent.PreviewChanged -= OnPreview;
+            _agent.Changed -= OnStatus;
+        };
+        OnPreview();
+        OnStatus();
+    }
+
+    /// <summary>Põe a janela no lugar guardado e aplica camada e modo de edição. Chame na thread da UI.</summary>
+    public void Apply(MonitorWindowOptions options, bool editing)
+    {
+        EnsureHandle();
+        _layer = options.Layer;
+        Topmost = _layer == MonitorLayer.Topmost;
+        SetEditing(editing);
+        Place(options.Placement);
+        if (_layer == MonitorLayer.Bottom)
+            SetWindowPos(_hwnd, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+    }
+
+    /// <summary>Os monitores mudaram (ligou, desligou, mudou a resolução): volta para o lugar guardado.</summary>
+    public void Reposition() => Apply(_settings.MonitorWindow, _settings.MonitorWindowEditing);
+
+    private void Place(MonitorPlacement? placement)
+    {
+        if (placement is null)
+        {
+            // Primeira vez: metade do tamanho do aparelho, no canto do monitor principal, já no modo de edição
+            // ajuda a pessoa a levar para onde quer.
+            if (Monitors.Primary() is { } primary)
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var width = (int)(WigiDashProtocol.Width / 2 * dpi.DpiScaleX);
+                var height = (int)(WigiDashProtocol.Height / 2 * dpi.DpiScaleY);
+                SetWindowPos(_hwnd, IntPtr.Zero, primary.Work.Left + 48, primary.Work.Top + 48, width, height, SwpNoZOrder | SwpNoActivate);
+            }
+            ShowOnScreen();
+            return;
+        }
+
+        if (Monitors.Find(placement.MonitorId) is not { } monitor)
+        {
+            // O monitor não está ligado: some até ele voltar, em vez de cair no meio de outro monitor.
+            Hide();
+            return;
+        }
+
+        var w = Math.Clamp(placement.Width, 64, monitor.Bounds.Width);
+        var h = Math.Clamp(placement.Height, 40, monitor.Bounds.Height);
+        var x = monitor.Bounds.Left + Math.Clamp(placement.X, 0, monitor.Bounds.Width - w);
+        var y = monitor.Bounds.Top + Math.Clamp(placement.Y, 0, monitor.Bounds.Height - h);
+        SetWindowPos(_hwnd, IntPtr.Zero, x, y, w, h, SwpNoZOrder | SwpNoActivate);
+        ShowOnScreen();
+    }
+
+    private void ShowOnScreen()
+    {
+        if (!IsVisible)
+            Show(); // ShowActivated = false: aparece sem tirar o foco de ninguém.
+    }
+
+    private void SavePlacement()
+    {
+        if (_hwnd == IntPtr.Zero || Monitors.Of(_hwnd) is not { } monitor || !GetWindowRect(_hwnd, out var rect))
+            return;
+        var placement = new MonitorPlacement(monitor.Id, monitor.Name,
+            rect.Left - monitor.Bounds.Left, rect.Top - monitor.Bounds.Top, rect.Width, rect.Height);
+        _settings.MonitorWindow = _settings.MonitorWindow with { Placement = placement };
+    }
+
+    private void SetEditing(bool editing)
+    {
+        _editing = editing;
+        _editFrame.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        _image.Cursor = editing ? Cursors.SizeAll : Cursors.Hand;
+        // Sem moldura do Windows: a borda de redimensionar só existe no modo de edição.
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 0,
+            GlassFrameThickness = new Thickness(0),
+            ResizeBorderThickness = new Thickness(editing ? 8 : 0),
+            UseAeroCaptionButtons = false,
+        });
+    }
+
+    private void EnsureHandle()
+    {
+        if (_hwnd != IntPtr.Zero)
+            return;
+        _hwnd = new WindowInteropHelper(this).EnsureHandle();
+        var style = GetWindowLong(_hwnd, GwlExStyle);
+        style = (style | WsExNoActivate | WsExToolWindow) & ~WsExAppWindow;
+        SetWindowLong(_hwnd, GwlExStyle, style);
+        HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+    }
+
+    private void OnPress(object sender, MouseButtonEventArgs e)
+    {
+        if (_editing)
+        {
+            // DragMove entra no laço de mover do Windows, que termina com WM_EXITSIZEMOVE (onde o lugar é gravado).
+            DragMove();
+            return;
+        }
+        _pressed = true;
+        ((UIElement)sender).CaptureMouse();
+        Touch(TouchContact.Down, e);
+    }
+
+    private void OnPreview()
+    {
+        if (_agent.Preview is not { } pixels)
+            return;
+        Dispatcher.BeginInvoke(() => _bitmap.WritePixels(
+            new Int32Rect(0, 0, WigiDashProtocol.Width, WigiDashProtocol.Height), pixels, WigiDashProtocol.Width * 2, 0));
+    }
+
+    // Sem a tela (outra sessão, aparelho desligado, sem serviço) a última imagem fica, com o motivo por cima.
+    private void OnStatus() => Dispatcher.BeginInvoke(() =>
+    {
+        var owner = _agent.Status == AgentStatus.Owner;
+        _status.Text = _agent.Reason;
+        _status.Visibility = owner ? Visibility.Collapsed : Visibility.Visible;
+    });
+
+    // Mesma conta da prévia: a imagem fica centralizada com Stretch.Uniform.
+    private void Touch(TouchContact contact, MouseEventArgs e)
+    {
+        if (_editing)
+            return;
+        var point = e.GetPosition(_image);
+        var scale = Math.Min(_image.ActualWidth / WigiDashProtocol.Width, _image.ActualHeight / WigiDashProtocol.Height);
+        if (scale <= 0)
+            return;
+        var offsetX = (_image.ActualWidth - WigiDashProtocol.Width * scale) / 2;
+        var offsetY = (_image.ActualHeight - WigiDashProtocol.Height * scale) / 2;
+        var x = Math.Clamp((int)((point.X - offsetX) / scale), 0, WigiDashProtocol.Width - 1);
+        var y = Math.Clamp((int)((point.Y - offsetY) / scale), 0, WigiDashProtocol.Height - 1);
+        _ = _agent.TouchAsync(contact, x, y);
+    }
+
+    private const double Ratio = (double)WigiDashProtocol.Width / WigiDashProtocol.Height;
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        switch (msg)
+        {
+            case WmMouseActivate:
+                handled = true;
+                return new IntPtr(MaNoActivate);
+            case WmWindowPosChanging when _layer == MonitorLayer.Bottom:
+            {
+                // "Atrás de tudo": qualquer tentativa de subir na pilha volta para o fundo.
+                var pos = Marshal.PtrToStructure<WindowPos>(lParam);
+                if ((pos.Flags & SwpNoZOrder) == 0)
+                {
+                    pos.InsertAfter = HwndBottom;
+                    Marshal.StructureToPtr(pos, lParam, false);
+                }
+                break;
+            }
+            case WmSizing:
+                KeepRatio(wParam, lParam);
+                handled = true;
+                return new IntPtr(1);
+            case WmExitSizeMove:
+                SavePlacement();
+                break;
+        }
+        return IntPtr.Zero;
+    }
+
+    // Redimensionar mantém a proporção da tela do aparelho: a borda puxada manda, a outra dimensão acompanha.
+    private static void KeepRatio(IntPtr wParam, IntPtr lParam)
+    {
+        var rect = Marshal.PtrToStructure<Monitors.Rect>(lParam);
+        var edge = wParam.ToInt32();
+        double width = rect.Width, height = rect.Height;
+        if (edge is WmszTop or WmszBottom)
+            width = height * Ratio;
+        else
+            height = width / Ratio;
+
+        var w = (int)Math.Round(width);
+        var h = (int)Math.Round(height);
+        if (edge is WmszLeft or WmszTopLeft or WmszBottomLeft)
+            rect.Left = rect.Right - w;
+        else
+            rect.Right = rect.Left + w;
+        if (edge is WmszTop or WmszTopLeft or WmszTopRight)
+            rect.Top = rect.Bottom - h;
+        else
+            rect.Bottom = rect.Top + h;
+        Marshal.StructureToPtr(rect, lParam, false);
+    }
+
+    private const int GwlExStyle = -20;
+    private const int WsExToolWindow = 0x00000080;
+    private const int WsExAppWindow = 0x00040000;
+    private const int WsExNoActivate = 0x08000000;
+    private const int WmWindowPosChanging = 0x0046;
+    private const int WmMouseActivate = 0x0021;
+    private const int WmSizing = 0x0214;
+    private const int WmExitSizeMove = 0x0232;
+    private const int MaNoActivate = 3;
+    private const int WmszLeft = 1, WmszTop = 3, WmszTopLeft = 4, WmszTopRight = 5, WmszBottom = 6, WmszBottomLeft = 7;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    private static readonly IntPtr HwndBottom = new(1);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPos
+    {
+        public IntPtr Hwnd;
+        public IntPtr InsertAfter;
+        public int X, Y, Cx, Cy;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out Monitors.Rect rect);
+}
