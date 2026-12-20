@@ -155,7 +155,14 @@ todos, abre o editor no perfil de cada um e liga até quatro WigiDash virtuais a
 ## Celular e outro PC na rede
 
 Com **Deixar celulares e outros PCs da rede serem dispositivos** (página Conexões), o manager abre um servidor
-na porta 47800 (`NetworkDevices`). **Parear dispositivo** cria um código e mostra o QR com o link
+só em `127.0.0.1`, numa porta livre (`NetworkDevices`), e conta ao serviço qual é e os links dele (`NetworkEndpoint`,
+com o SHA-256 de cada código). Quem atende a porta 47800 na rede é o serviço (`NetworkGateway`, uma porta para a
+máquina): ele lê a linha do pedido, acha o manager dono do código `t` e passa a conexão inteira para ele, byte a byte.
+Assim dois usuários do Windows com o manager aberto têm cada um os seus aparelhos, sem brigar pela porta. Pedido sem
+código (ícones) vai para o manager da sessão do console; link que nenhum manager atende (dono fechado, aparelho
+esquecido) recebe 503 e a página tenta de novo. O instalador cria a regra do Firewall para a 47800 (só rede local) no
+executável do serviço; a porta muda em `OpenWigi:NetworkPort` no `appsettings.local.json` do serviço (negativo
+desliga). **Parear dispositivo** cria um código e mostra o QR com o link
 `http://<ip-do-pc>:47800/?t=<código>`. A página que abre é só HTML e JavaScript: um canvas do tamanho da tela de lá e
 um WebSocket (`/ws?t=&w=&h=`).
 

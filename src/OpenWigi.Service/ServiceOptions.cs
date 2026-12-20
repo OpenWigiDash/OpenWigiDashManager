@@ -39,4 +39,12 @@ public sealed class ServiceOptions
     /// WigiDash de mentira: o manager desenha na prévia, onde o mouse vira toque.
     /// </summary>
     public DeviceKind Device { get; set; } = DeviceKind.Usb;
+
+    /// <summary>
+    /// Porta TCP dos aparelhos na rede (navegador e manager de outro PC), atendida pelo serviço para todos os
+    /// usuários do PC. 0 = qualquer uma livre (testes); negativo desliga.
+    /// </summary>
+    public int NetworkPort { get; set; } = DefaultNetworkPort;
+
+    public const int DefaultNetworkPort = 47800;
 }

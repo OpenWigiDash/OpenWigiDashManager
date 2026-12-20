@@ -56,6 +56,9 @@ builder.Services.AddSingleton(sp => new DeviceFleet(
         sp.GetRequiredService<ILogger<DeviceHost>>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<UsbClaims>())),
     createVirtual: id => new VirtualDisplay(sp.GetRequiredService<TimeProvider>(), id: id)));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DeviceFleet>());
+// A porta dos aparelhos na rede, uma para a máquina: repassa cada conexão ao manager dono do link.
+builder.Services.AddSingleton<NetworkGateway>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkGateway>());
 builder.Services.AddHostedService<AgentServer>();
 
 builder.Build().Run();

@@ -13,7 +13,7 @@ namespace OpenWigi.Ipc;
 public sealed class IpcConnection(Stream stream) : IAsyncDisposable
 {
     public const string PipeName = "OpenWigiDash.v1";
-    public const ushort ProtocolVersion = 6;
+    public const ushort ProtocolVersion = 7;
     private const int MaxMessageBytes = 4 * 1024 * 1024;
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -35,6 +35,7 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
         SetExtraVirtualDevices = 12,
         // Vai nos dois sentidos.
         ForDevice = 13,
+        NetworkEndpoint = 14,
         Welcome = 64,
         Ownership = 65,
         DeviceStatus = 66,
@@ -43,6 +44,7 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
         BrightnessReport = 69,
         TurnOffMonitors = 70,
         DeviceList = 71,
+        NetworkGatewayStatus = 72,
         Error = 127,
     }
 
@@ -206,6 +208,19 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
                 w.Write((byte)Kind.SetExtraVirtualDevices);
                 w.Write(m.Count);
                 break;
+            case NetworkEndpoint m:
+                w.Write((byte)Kind.NetworkEndpoint);
+                w.Write(m.Port);
+                w.Write(m.TokenHashes.Count);
+                foreach (var hash in m.TokenHashes)
+                    w.Write(hash);
+                break;
+            case NetworkGatewayStatus m:
+                w.Write((byte)Kind.NetworkGatewayStatus);
+                w.Write(m.Listening);
+                w.Write(m.Port);
+                w.Write(m.Error ?? string.Empty);
+                break;
             case IpcError m:
                 w.Write((byte)Kind.Error);
                 w.Write(m.Message);
@@ -245,6 +260,8 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
             Kind.ForDevice => ReadForDevice(r),
             Kind.DeviceList => ReadDeviceList(r),
             Kind.SetExtraVirtualDevices => new SetExtraVirtualDevices(r.ReadInt32()),
+            Kind.NetworkEndpoint => ReadNetworkEndpoint(r),
+            Kind.NetworkGatewayStatus => new NetworkGatewayStatus(r.ReadBoolean(), r.ReadInt32(), r.ReadString() is { Length: > 0 } e ? e : null),
             Kind.Error => new IpcError(r.ReadString()),
             _ => throw new InvalidDataException($"Tipo de mensagem IPC desconhecido: {(byte)kind}."),
         };
@@ -260,6 +277,18 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
         return inner is ForDevice
             ? throw new InvalidDataException("Envelope dentro de envelope.")
             : new ForDevice(device, inner);
+    }
+
+    private static NetworkEndpoint ReadNetworkEndpoint(BinaryReader r)
+    {
+        var port = r.ReadInt32();
+        var count = r.ReadInt32();
+        if (count is < 0 or > 1024)
+            throw new InvalidDataException($"Lista de links com tamanho inválido: {count}.");
+        var hashes = new List<string>(count);
+        for (var i = 0; i < count; i++)
+            hashes.Add(r.ReadString());
+        return new NetworkEndpoint(port, hashes);
     }
 
     private static DeviceList ReadDeviceList(BinaryReader r)
