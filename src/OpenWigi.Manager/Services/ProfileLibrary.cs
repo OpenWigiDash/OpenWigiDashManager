@@ -155,7 +155,7 @@ public sealed class ProfileLibrary(AgentClient agent, NetworkDevices network)
         {
             DeviceKind.WigiDash => $"WigiDash · {grid.Columns} x {grid.Rows}",
             DeviceKind.Monitor => $"Janela {profile.Screen.Width} x {profile.Screen.Height} · {grid.Columns} x {grid.Rows}",
-            _ => $"Navegador {profile.Screen.Width} x {profile.Screen.Height} · {grid.Columns} x {grid.Rows}",
+            _ => $"Na rede {profile.Screen.Width} x {profile.Screen.Height} · {grid.Columns} x {grid.Rows}",
         };
     }
 
