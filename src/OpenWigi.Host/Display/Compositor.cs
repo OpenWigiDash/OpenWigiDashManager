@@ -47,9 +47,25 @@ public readonly record struct TileShape(PixelRect Cell, TileFrame? Frame = null)
 /// de conteúdo, e depois de copiado os cantos dele são cortados de novo, então atualização parcial não
 /// apaga o arredondado.
 /// </remarks>
-public sealed class Compositor(IDisplaySink sink)
+public sealed class Compositor(IDisplaySink sink, PixelSize screenSize)
 {
+    /// <summary>Tela da WigiDash (1016x592), o tamanho de quem não diz outro.</summary>
+    public static PixelSize WigiDashScreen { get; } = new(WigiDashProtocol.Width, WigiDashProtocol.Height);
+
+    /// <summary>Bytes de uma linha da tela da WigiDash. Para o tamanho deste compositor, use <see cref="Stride"/>.</summary>
     public const int RowBytes = WigiDashProtocol.Width * 2;
+
+    public Compositor(IDisplaySink sink) : this(sink, WigiDashScreen)
+    {
+    }
+
+    /// <summary>Tamanho da tela que este compositor monta.</summary>
+    public PixelSize Screen { get; } = screenSize.Width > 0 && screenSize.Height > 0
+        ? screenSize
+        : throw new ArgumentOutOfRangeException(nameof(screenSize), screenSize, "A tela precisa ter largura e altura.");
+
+    /// <summary>Bytes de uma linha da tela (RGB565).</summary>
+    public int Stride => Screen.Width * 2;
 
     /// <summary>Faixas sujas separadas por menos linhas que isto vão num envio só (cada envio tem custo fixo).</summary>
     public const int MergeGap = 8;
@@ -57,14 +73,14 @@ public sealed class Compositor(IDisplaySink sink)
     private static readonly int[] HardwarePages = [0, 1];
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, float[]> Coverages = new();
 
-    private readonly byte[][] _buffers = [new byte[WigiDashProtocol.FrameBytes], new byte[WigiDashProtocol.FrameBytes]];
+    private readonly Surface[] _buffers = [Surface.Create(screenSize), Surface.Create(screenSize)];
     private readonly Lock _gate = new();
     private readonly List<(int Top, int Bottom)> _dirty = []; // ordenadas, sem sobreposição; Bottom exclusivo
     private int _front;           // índice em HardwarePages da página que está na tela
 
     // Desenhos que chegam enquanto uma página inteira está a caminho do aparelho: vão para a página da
     // frente (que está saindo) e são refeitos na nova quando ela entra, senão se perdem até o próximo quadro.
-    private List<Func<byte[], PixelRect>>? _lateDraws;
+    private List<Func<Surface, PixelRect>>? _lateDraws;
 
     /// <summary>Fundo da página que está na tela: o que <see cref="Clear"/> pinta.</summary>
     public WidgetColor Background { get; set; } = new(0, 0, 0);
@@ -93,7 +109,7 @@ public sealed class Compositor(IDisplaySink sink)
         }
     }
 
-    private static PixelRect DrawOn(byte[] screen, TileShape shape, WidgetFrame frame)
+    private static PixelRect DrawOn(Surface screen, TileShape shape, WidgetFrame frame)
     {
         var content = shape.Content;
         var region = frame.ChangedRegion;
@@ -134,7 +150,8 @@ public sealed class Compositor(IDisplaySink sink)
             if (_dirty.Count == 0)
                 return;
             var front = _buffers[_front];
-            chunks = _dirty.Select(b => (b.Top * RowBytes, front.AsSpan(b.Top * RowBytes, (b.Bottom - b.Top) * RowBytes).ToArray())).ToList();
+            var stride = front.Stride;
+            chunks = _dirty.Select(b => (b.Top * stride, front.Pixels.AsSpan(b.Top * stride, (b.Bottom - b.Top) * stride).ToArray())).ToList();
             page = HardwarePages[_front];
             _dirty.Clear();
         }
@@ -149,13 +166,13 @@ public sealed class Compositor(IDisplaySink sink)
     public async ValueTask ShowPageAsync(WidgetColor background, IEnumerable<(TileShape Shape, WidgetFrame? Frame)> widgets,
         Transition transition, CancellationToken cancellationToken)
     {
-        byte[] back;
+        Surface back;
         int backIndex;
         lock (_gate)
         {
             backIndex = 1 - _front;
             back = _buffers[backIndex];
-            Fill(back, new PixelRect(0, 0, WigiDashProtocol.Width, WigiDashProtocol.Height), background);
+            Fill(back, PixelRect.FromSize(Screen), background);
             foreach (var (shape, frame) in widgets)
                 PaintTile(back, shape, frame);
             _lateDraws = [];
@@ -163,7 +180,7 @@ public sealed class Compositor(IDisplaySink sink)
 
         try
         {
-            await sink.WriteAsync(HardwarePages[backIndex], 0, back.ToArray(), cancellationToken);
+            await sink.WriteAsync(HardwarePages[backIndex], 0, back.Pixels.ToArray(), cancellationToken);
             await sink.ShowAsync(HardwarePages[backIndex], transition, cancellationToken);
             lock (_gate)
             {
@@ -197,7 +214,7 @@ public sealed class Compositor(IDisplaySink sink)
         byte[] copy;
         lock (_gate)
         {
-            copy = _buffers[_front].ToArray();
+            copy = _buffers[_front].Pixels.ToArray();
             _dirty.Clear();
         }
         await sink.WriteAsync(FrontPage, 0, copy, cancellationToken);
@@ -207,7 +224,7 @@ public sealed class Compositor(IDisplaySink sink)
     private void MarkDirty(int top, int bottom)
     {
         top = Math.Max(0, top);
-        bottom = Math.Min(WigiDashProtocol.Height, bottom);
+        bottom = Math.Min(Screen.Height, bottom);
         if (bottom <= top)
             return;
         var index = 0;
@@ -225,7 +242,7 @@ public sealed class Compositor(IDisplaySink sink)
 
     // Fundo já pintado: borda (com o canto de fora suavizado contra o fundo), conteúdo, e o canto do
     // conteúdo suavizado contra a borda.
-    private static void PaintTile(byte[] screen, TileShape shape, WidgetFrame? frame)
+    private static void PaintTile(Surface screen, TileShape shape, WidgetFrame? frame)
     {
         var content = shape.Content;
         if (shape.Frame is { } tileFrame)
@@ -246,7 +263,7 @@ public sealed class Compositor(IDisplaySink sink)
     /// borda do arco com <paramref name="outside"/> conforme a fração do pixel que fica fora. Só mexe nos
     /// pixels dentro de <paramref name="clip"/>.
     /// </summary>
-    internal static void RoundCorners(byte[] screen, PixelRect rect, int radius, WidgetColor outside, PixelRect clip)
+    internal static void RoundCorners(Surface screen, PixelRect rect, int radius, WidgetColor outside, PixelRect clip)
     {
         radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2);
         if (radius <= 0)
@@ -289,11 +306,11 @@ public sealed class Compositor(IDisplaySink sink)
         return table;
     }
 
-    private static void BlendAt(byte[] screen, int x, int y, ushort outside, float inside, PixelRect clip)
+    private static void BlendAt(Surface screen, int x, int y, ushort outside, float inside, PixelRect clip)
     {
-        if (!clip.Contains(x, y) || x is < 0 or >= WigiDashProtocol.Width || y is < 0 or >= WigiDashProtocol.Height)
+        if (!clip.Contains(x, y) || x < 0 || x >= screen.Width || y < 0 || y >= screen.Height)
             return;
-        var span = screen.AsSpan(y * RowBytes + x * 2, 2);
+        var span = screen.Pixels.AsSpan(y * screen.Stride + x * 2, 2);
         var pixel = BinaryPrimitives.ReadUInt16LittleEndian(span);
         BinaryPrimitives.WriteUInt16LittleEndian(span, Mix(pixel, outside, inside));
     }
@@ -307,7 +324,7 @@ public sealed class Compositor(IDisplaySink sink)
     }
 
     /// <summary>Copia <paramref name="region"/> do quadro para a tela, cortando o que sair dela.</summary>
-    internal static void Blit(byte[] screen, PixelRect bounds, WidgetFrame frame, PixelRect region)
+    internal static void Blit(Surface screen, PixelRect bounds, WidgetFrame frame, PixelRect region)
     {
         var width = Math.Min(region.Width, Math.Min(frame.Size.Width, bounds.Width) - region.X);
         var height = Math.Min(region.Height, Math.Min(frame.Size.Height, bounds.Height) - region.Y);
@@ -317,15 +334,15 @@ public sealed class Compositor(IDisplaySink sink)
         for (var y = 0; y < height; y++)
         {
             var screenY = bounds.Y + region.Y + y;
-            if (screenY is < 0 or >= WigiDashProtocol.Height)
+            if (screenY < 0 || screenY >= screen.Height)
                 continue;
             var source = pixels.Slice((region.Y + y) * frame.Stride + region.X * bpp);
             for (var x = 0; x < width; x++)
             {
                 var screenX = bounds.X + region.X + x;
-                if (screenX is < 0 or >= WigiDashProtocol.Width)
+                if (screenX < 0 || screenX >= screen.Width)
                     continue;
-                var target = screen.AsSpan(screenY * RowBytes + screenX * 2, 2);
+                var target = screen.Pixels.AsSpan(screenY * screen.Stride + screenX * 2, 2);
                 if (frame.Format == FramePixelFormat.Rgb565)
                     source.Slice(x * 2, 2).CopyTo(target);
                 else
@@ -334,11 +351,23 @@ public sealed class Compositor(IDisplaySink sink)
         }
     }
 
-    private static void Fill(byte[] screen, PixelRect bounds, WidgetColor color)
+    private static void Fill(Surface screen, PixelRect bounds, WidgetColor color)
     {
         var value = color.ToRgb565();
-        for (var y = Math.Max(0, bounds.Y); y < Math.Min(WigiDashProtocol.Height, bounds.Bottom); y++)
-            for (var x = Math.Max(0, bounds.X); x < Math.Min(WigiDashProtocol.Width, bounds.Right); x++)
-                BinaryPrimitives.WriteUInt16LittleEndian(screen.AsSpan(y * RowBytes + x * 2, 2), value);
+        for (var y = Math.Max(0, bounds.Y); y < Math.Min(screen.Height, bounds.Bottom); y++)
+            for (var x = Math.Max(0, bounds.X); x < Math.Min(screen.Width, bounds.Right); x++)
+                BinaryPrimitives.WriteUInt16LittleEndian(screen.Pixels.AsSpan(y * screen.Stride + x * 2, 2), value);
     }
+}
+
+/// <summary>Uma tela em RGB565 na memória: os bytes e a largura, de onde saem a linha e a altura.</summary>
+internal readonly record struct Surface(byte[] Pixels, int Width)
+{
+    public int Stride => Width * 2;
+    public int Height => Pixels.Length / Stride;
+
+    public static Surface Create(PixelSize size) => new(new byte[size.Width * size.Height * 2], size.Width);
+
+    /// <summary>Um buffer do tamanho da tela da WigiDash (o que os testes antigos usam).</summary>
+    public static implicit operator Surface(byte[] pixels) => new(pixels, WigiDashProtocol.Width);
 }

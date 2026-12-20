@@ -30,11 +30,12 @@ public sealed class LayoutPage
     /// <summary>Moldura dos tiles desta página (respiro, borda, cantos e cores).</summary>
     public TileFrame Frame { get; set; } = TileFrame.Default;
 
-    /// <summary>Primeira posição livre (linha a linha) que cabe o tamanho, ou null.</summary>
-    public (int Column, int Row)? FindFreeCell(WidgetSize size)
+    /// <summary>Primeira posição livre (linha a linha) que cabe o tamanho, ou null. Sem <paramref name="grid"/>, a da WigiDash.</summary>
+    public (int Column, int Row)? FindFreeCell(WidgetSize size, GridGeometry? grid = null)
     {
-        for (var row = 0; row + size.Rows <= WidgetGrid.Rows; row++)
-            for (var column = 0; column + size.Columns <= WidgetGrid.Columns; column++)
+        grid ??= GridGeometry.WigiDash;
+        for (var row = 0; row + size.Rows <= grid.Rows; row++)
+            for (var column = 0; column + size.Columns <= grid.Columns; column++)
                 if (!Widgets.Any(w => w.Overlaps(column, row, size)))
                     return (column, row);
         return null;
@@ -44,21 +45,23 @@ public sealed class LayoutPage
     /// O tamanho cabe em (<paramref name="column"/>, <paramref name="row"/>) sem sair da grade nem cobrir outro widget?
     /// <paramref name="except"/> não conta (o próprio widget que está sendo movido).
     /// </summary>
-    public bool CanPlace(int column, int row, WidgetSize size, Guid? except = null) =>
-        column >= 0 && row >= 0 && column + size.Columns <= WidgetGrid.Columns && row + size.Rows <= WidgetGrid.Rows &&
+    public bool CanPlace(int column, int row, WidgetSize size, Guid? except = null, GridGeometry? grid = null) =>
+        (grid ?? GridGeometry.WigiDash).Fits(column, row, size) &&
         !Widgets.Any(w => w.InstanceId != except && w.Overlaps(column, row, size));
 
     /// <summary>
     /// Onde pôr um widget deste tamanho: em <paramref name="preferred"/> se couber ali, senão na primeira posição livre.
     /// null = não cabe nesta página.
     /// </summary>
-    public (int Column, int Row)? FindPlace(WidgetSize size, (int Column, int Row)? preferred = null, Guid? except = null)
+    public (int Column, int Row)? FindPlace(WidgetSize size, (int Column, int Row)? preferred = null, Guid? except = null,
+        GridGeometry? grid = null)
     {
-        if (preferred is { } p && CanPlace(p.Column, p.Row, size, except))
+        grid ??= GridGeometry.WigiDash;
+        if (preferred is { } p && CanPlace(p.Column, p.Row, size, except, grid))
             return p;
-        for (var row = 0; row + size.Rows <= WidgetGrid.Rows; row++)
-            for (var column = 0; column + size.Columns <= WidgetGrid.Columns; column++)
-                if (CanPlace(column, row, size, except))
+        for (var row = 0; row + size.Rows <= grid.Rows; row++)
+            for (var column = 0; column + size.Columns <= grid.Columns; column++)
+                if (CanPlace(column, row, size, except, grid))
                     return (column, row);
         return null;
     }
@@ -78,14 +81,19 @@ public sealed class WidgetPlacement
     [JsonConverter(typeof(WidgetSizeJsonConverter))]
     public WidgetSize Size { get; set; } = WidgetSize.Small;
 
-    /// <summary>Retângulo das células na tela, em pixels, com a moldura. Calculado: não vai para o layout.json.</summary>
+    /// <summary>Retângulo das células na tela da WigiDash, em pixels, com a moldura. Calculado: não vai para o layout.json.</summary>
     [JsonIgnore]
-    public PixelRect Bounds => WidgetGrid.CellBounds(Column, Row, Size);
+    public PixelRect Bounds => BoundsIn(GridGeometry.WigiDash);
 
-    /// <summary>Cabe inteiro na grade? Layout editado à mão ou com defeito pode ter widget saindo da tela.</summary>
+    /// <summary>Cabe inteiro na grade da WigiDash? Layout editado à mão ou com defeito pode ter widget saindo da tela.</summary>
     [JsonIgnore]
-    public bool FitsGrid =>
-        Column >= 0 && Row >= 0 && Column + Size.Columns <= WidgetGrid.Columns && Row + Size.Rows <= WidgetGrid.Rows;
+    public bool FitsGrid => FitsIn(GridGeometry.WigiDash);
+
+    /// <summary>Retângulo das células, em pixels, numa grade.</summary>
+    public PixelRect BoundsIn(GridGeometry grid) => grid.CellBounds(Column, Row, Size);
+
+    /// <summary>Cabe inteiro na grade?</summary>
+    public bool FitsIn(GridGeometry grid) => grid.Fits(Column, Row, Size);
 
     public bool Overlaps(int column, int row, WidgetSize size) =>
         column < Column + Size.Columns && Column < column + size.Columns &&
