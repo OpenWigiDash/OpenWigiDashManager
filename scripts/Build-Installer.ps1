@@ -3,6 +3,7 @@
 #
 #   scripts\Build-Installer.ps1                  versão 0.0.1
 #   scripts\Build-Installer.ps1 -Version 0.2.0
+#   scripts\Build-Installer.ps1 -Version 0.3.0-beta.1   beta: o MSI leva só 0.3.0 (o Windows não aceita sufixo)
 #   scripts\Build-Installer.ps1 -Version 0.2.0 -MsiPath x.msi   só o Setup.exe, em volta de um MSI pronto
 #                                                                (a release usa com o MSI já assinado)
 #
@@ -16,6 +17,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# O MSI só aceita versão numérica: a beta 0.3.0-beta.1 vira 0.3.0 nele (o Package.wxs deixa a 0.3.0 estável
+# atualizar por cima da beta). O bundle (OpenWigiDash-Setup.exe) e os .exe levam a versão inteira.
+if ($Version -notmatch '^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') { throw "Versão inválida: $Version" }
+$msiVersion = $Matches[1]
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $out = Join-Path $root '.artifacts\installer'
 $publish = Join-Path $out 'publish'
@@ -28,7 +33,7 @@ if ($MsiPath) {
     if (-not (Test-Path $webView2)) { throw "Falta $webView2; rode o script sem -MsiPath antes." }
     Write-Host "Só o bundle, com $MsiPath..." -ForegroundColor Green
     dotnet build (Join-Path $root 'installer\Bundle\Bundle.wixproj') -c Release -nologo -v q `
-        "-p:Version=$Version" "-p:WebView2Bootstrapper=$webView2" "-p:MsiPath=$MsiPath" -o $out
+        "-p:Version=$Version" "-p:MsiVersion=$msiVersion" "-p:WebView2Bootstrapper=$webView2" "-p:MsiPath=$MsiPath" -o $out
     if ($LASTEXITCODE -ne 0) { throw 'Build do WiX falhou.' }
     Get-Item (Join-Path $out 'OpenWigiDash-Setup.exe') | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }
     return
@@ -74,7 +79,7 @@ if (-not (Test-Path $webView2)) {
 
 Write-Host '[3/3] WiX (MSI e bundle)...' -ForegroundColor Green
 dotnet build (Join-Path $root 'installer\Bundle\Bundle.wixproj') -c Release -nologo -v q `
-    "-p:Version=$Version" "-p:PublishRoot=$publish\" "-p:WebView2Bootstrapper=$webView2" -o $out
+    "-p:Version=$Version" "-p:MsiVersion=$msiVersion" "-p:PublishRoot=$publish\" "-p:WebView2Bootstrapper=$webView2" -o $out
 if ($LASTEXITCODE -ne 0) { throw 'Build do WiX falhou.' }
 
 Get-ChildItem $out -File | Where-Object { $_.Name -like 'OpenWigiDash*' } |

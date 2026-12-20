@@ -4,10 +4,13 @@
   <PropertyGroup>
     <OutputName>OpenWigiDash</OutputName>
     <InstallerPlatform>x64</InstallerPlatform>
-    <DefineConstants>Version=$(Version);PublishRoot=$(PublishRoot);BrandingDir=$(BrandingDir)</DefineConstants>
+    <!-- MsiVersion: a parte numérica da versão (o MSI não aceita -beta.N); sem ela, a Version. -->
+    <MsiVersion Condition="'$(MsiVersion)' == ''">$(Version)</MsiVersion>
+    <DefineConstants>Version=$(MsiVersion);PublishRoot=$(PublishRoot);BrandingDir=$(BrandingDir)</DefineConstants>
     <!-- ICE43/ICE57 tratam o menu Iniciar como perfil do usuário e pedem chave em HKCU para o atalho.
-         Com Scope="perMachine" ele vai para o menu Iniciar de todos os usuários: falso positivo. -->
-    <SuppressIces>ICE43;ICE57</SuppressIces>
+         Com Scope="perMachine" ele vai para o menu Iniciar de todos os usuários: falso positivo.
+         ICE61 avisa do AllowSameVersionUpgrades, que é de propósito (beta e estável da mesma versão). -->
+    <SuppressIces>ICE43;ICE57;ICE61</SuppressIces>
   </PropertyGroup>
 
   <ItemGroup>
