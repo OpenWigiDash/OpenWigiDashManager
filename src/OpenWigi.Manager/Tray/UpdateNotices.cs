@@ -126,9 +126,11 @@ internal sealed class UpdateNotices
             var single = news.Updates.Count == 1 ? news.Updates[0] : null;
             var shown = _toasts.Show(PluginsTag,
                 single is not null ? $"{single.Title} {single.Version} disponível" : $"{news.Updates.Count} plugins com versão nova",
-                single is not null
+                single is { LocalCopy: true }
+                    ? [LocalCopyText(single), "Atualizar troca a cópia pela versão da Loja. O OpenWigiDash reabre para aplicar."]
+                    : single is not null
                     ? ["Versão nova do plugin. O OpenWigiDash reabre para aplicar."]
-                    : news.Updates.Select(u => $"{u.Title} {u.Version}"),
+                    : news.Updates.Select(u => u.LocalCopy ? $"{u.Title} {u.Version} (você tem uma cópia local)" : $"{u.Title} {u.Version}"),
                 news.Updates.Select(u => u.IconFile).FirstOrDefault(f => f is not null) ?? _logo,
                 [new ToastButton(single is not null ? "Atualizar" : "Atualizar todos", UpdatePlugins, Primary: true),
                     new ToastButton("Abrir a Loja", () => _open("/loja"))],
@@ -158,6 +160,11 @@ internal sealed class UpdateNotices
                 _tray.ShowNotice($"Novo plugin: {plugin.Title}", "Clique para ver na Loja.", () => _open(route));
         }
     }
+
+    // Plugin copiado à mão (build local): a Loja não atualizava, então o aviso diz de onde vem a diferença.
+    private static string LocalCopyText(PluginNewsItem item) => item.LocalVersion is { Length: > 0 } local
+        ? $"Você tem uma cópia local ({local}), fora da Loja, e ela não recebe atualização."
+        : "Você tem uma cópia local, fora da Loja, e ela não recebe atualização.";
 
     // "Atualizar todos" do toast: instala as versões novas e oferece reabrir (plugin só troca com o Manager reaberto).
     private async void UpdatePlugins()

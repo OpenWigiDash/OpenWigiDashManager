@@ -15,9 +15,18 @@
                     <VerifiedChip Trust="@Item.Trust" />
                     @if (Item.Installed is { } installed)
                     {
-                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Class="ma-0">
-                            @(installed.Version is { } v ? $"Instalado: {v}" : "Copiado à mão")
-                        </MudChip>
+                        @if (Item.IsLocalCopy)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined" Class="ma-0">
+                                @(installed.LocalVersion is { } local ? $"Cópia local: {local}" : "Cópia local")
+                            </MudChip>
+                        }
+                        else
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Class="ma-0">
+                                @(installed.Version is { } v ? $"Instalado: {v}" : "Copiado à mão")
+                            </MudChip>
+                        }
                     }
                     @if (Item.Update is { } update)
                     {
@@ -62,7 +71,11 @@
         }
         <MudSpacer />
         <MudButton OnClick="() => Dialog.Cancel()">Fechar</MudButton>
-        @if (Item.Update is not null)
+        @if (Item.IsLocalCopy)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Close("replace"))">Trocar pela versão da Loja</MudButton>
+        }
+        else if (Item.Update is not null)
         {
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Close("update"))">Atualizar</MudButton>
         }
@@ -93,6 +106,14 @@
             @if (Item.BlockReason is { } blocked)
             {
                 <MudAlert Severity="Severity.Error" Dense="true">A versão instalada foi bloqueada pelos mantenedores: @blocked</MudAlert>
+            }
+            @if (Item.IsLocalCopy && Item.Installed is { } copy)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    Este plugin está na sua pasta de widgets como cópia local (pasta @copy.Folder@(copy.LocalVersion is { } local ? $", versão {local}" : "")),
+                    fora da Loja, e por isso não recebe atualização.
+                    @(Item.Update is { } newer ? $"A Loja tem a {newer}. " : "")Trocar pela versão da Loja mantém os widgets e as configurações.
+                </MudAlert>
             }
             @if (Item.Package is { } package)
             {

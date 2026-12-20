@@ -177,6 +177,72 @@ public sealed class PluginInstallerTests : IDisposable
         Assert.Null(list[1].PackageId);
     }
 
+    // Cópia à mão (build local) numa pasta qualquer, com a DLL de entrada indicada no plugin.json.
+    private string LocalCopy(string folder, string entry)
+    {
+        var directory = Path.Combine(Widgets, folder);
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, entry), "dll");
+        File.WriteAllText(Path.Combine(directory, "plugin.json"), $"{{ \"entry\": \"{entry}\" }}");
+        return directory;
+    }
+
+    [Fact]
+    public async Task Copia_local_na_pasta_do_pacote_e_reconhecida_e_atualizar_troca_pela_da_Loja()
+    {
+        _feed.Publish("Autor.OpenWigiDash.Teste", "1.0.0");
+        LocalCopy("Autor.OpenWigiDash.Teste", "Teste.dll"); // como o deploy.ps1: mesma pasta, plugin.json sem "package"
+        var installer = Installer();
+
+        var check = await installer.CheckAsync();
+
+        var copy = Assert.Single(check.LocalCopies);
+        Assert.Equal("Autor.OpenWigiDash.Teste", copy.PackageId);
+        Assert.Equal("1.0.0", copy.Latest.ToString());
+        var update = Assert.Single(check.Updates);
+        Assert.True(update.LocalCopy);
+        Assert.Equal("Autor.OpenWigiDash.Teste", update.PackageId);
+
+        var result = await installer.UpdateAsync("Autor.OpenWigiDash.Teste");
+
+        Assert.Equal("1.0.0", result!.Version.ToString());
+        var installed = Assert.Single(installer.List());
+        Assert.Equal("Autor.OpenWigiDash.Teste", installed.PackageId);
+        Assert.Empty((await installer.CheckAsync()).LocalCopies);
+    }
+
+    [Fact]
+    public async Task Copia_local_em_outra_pasta_e_achada_pela_DLL_e_sai_ao_instalar_da_Loja()
+    {
+        _feed.Publish("Autor.OpenWigiDash.Teste", "1.0.0");
+        var old = LocalCopy("Antiga", "Autor.OpenWigiDash.Teste.dll");
+        var installer = Installer();
+
+        Assert.Equal("Antiga", installer.Find("Autor.OpenWigiDash.Teste")!.Folder);
+        Assert.Equal("Autor.OpenWigiDash.Teste", Assert.Single((await installer.CheckAsync()).LocalCopies).PackageId);
+
+        var result = await installer.InstallAsync("Autor.OpenWigiDash.Teste");
+
+        Assert.True(result.Applied);
+        Assert.False(Directory.Exists(old));
+        Assert.Equal("Autor.OpenWigiDash.Teste", Assert.Single(installer.List()).PackageId);
+    }
+
+    [Fact]
+    public async Task Copia_local_de_plugin_fora_da_Loja_nao_vira_atualizacao()
+    {
+        _feed.Publish("Autor.OpenWigiDash.Teste", "1.0.0");
+        LocalCopy("Meu.Plugin", "Meu.Plugin.dll");
+        var installer = Installer();
+
+        var check = await installer.CheckAsync();
+
+        Assert.Empty(check.LocalCopies);
+        Assert.Empty(check.Updates);
+        var error = await Assert.ThrowsAsync<PluginInstallException>(() => installer.UpdateAsync("Meu.Plugin"));
+        Assert.Contains("não está na Loja", error.Message);
+    }
+
     [Fact]
     public async Task Busca_traz_a_versao_compativel()
     {
