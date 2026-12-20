@@ -1,0 +1,554 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using OpenWigi.Device.Gestures;
+using OpenWigi.Device.Protocol;
+using OpenWigi.Host;
+using OpenWigi.Host.Profiles;
+using OpenWigi.Host.Remote;
+using OpenWigi.Sdk;
+
+namespace OpenWigi.Manager.Services;
+
+/// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
+public sealed record NetworkPairing(Guid Id, string Name, string Token);
+
+/// <summary>
+/// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
+/// lado) que abre um WebSocket: o PC desenha numa grade do tamanho da tela de lá e manda as linhas que mudaram; a página
+/// manda os toques de volta. Cada aparelho pareado tem um código próprio e um perfil próprio.
+/// </summary>
+public sealed class NetworkDevices : IAsyncDisposable
+{
+    public const int DefaultPort = 47800;
+
+    private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(33);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    private readonly AgentClient _agent;
+    private readonly DashboardHost _primary;
+    private readonly ILoggerFactory _loggers;
+    private readonly ILogger _logger;
+    private readonly string _path;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, Session> _sessions = [];
+    private List<NetworkPairing> _pairings;
+    private TcpListener? _listener;
+    private CancellationTokenSource? _stop;
+
+    public NetworkDevices(AgentClient agent, DashboardHost primary, ILoggerFactory loggers)
+    {
+        _agent = agent;
+        _primary = primary;
+        _loggers = loggers;
+        _logger = loggers.CreateLogger<NetworkDevices>();
+        _path = Path.Combine(primary.Options.DataDirectory, "network-devices.json");
+        _pairings = Load();
+    }
+
+    public int Port { get; private set; } = DefaultPort;
+    public bool Running => _listener is not null;
+
+    /// <summary>Por que o servidor não abriu (porta em uso, por exemplo), ou null.</summary>
+    public string? Error { get; private set; }
+
+    public event Action? Changed;
+
+    public IReadOnlyList<NetworkPairing> Pairings
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _pairings];
+        }
+    }
+
+    public bool IsConnected(Guid id)
+    {
+        lock (_gate)
+            return _sessions.ContainsKey(id);
+    }
+
+    /// <summary>Os endereços deste PC na rede local (IPv4), os de placa com gateway primeiro.</summary>
+    public static IReadOnlyList<string> LocalAddresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .Select(n => (Props: n.GetIPProperties(), Iface: n))
+            .OrderByDescending(n => n.Props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork))
+            .SelectMany(n => n.Props.UnicastAddresses)
+            .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address))
+            .Select(a => a.Address.ToString())
+            .Distinct()
+            .ToList();
+
+    /// <summary>O link que o aparelho abre (no QR), num endereço deste PC.</summary>
+    public string LinkFor(NetworkPairing pairing, string address) => $"http://{address}:{Port}/?t={Uri.EscapeDataString(pairing.Token)}";
+
+    public NetworkPairing Pair(string name)
+    {
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
+        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? "Celular" : name.Trim(), token);
+        lock (_gate)
+        {
+            _pairings.Add(pairing);
+            Save();
+        }
+        Changed?.Invoke();
+        return pairing;
+    }
+
+    /// <summary>Esquece o aparelho: o código para de valer e a conexão dele cai. O perfil fica.</summary>
+    public async Task ForgetAsync(Guid id)
+    {
+        Session? session;
+        lock (_gate)
+        {
+            _pairings.RemoveAll(p => p.Id == id);
+            Save();
+            _sessions.Remove(id, out session);
+        }
+        if (session is not null)
+            await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    public Task StartAsync(int port = DefaultPort)
+    {
+        if (_listener is not null)
+            return Task.CompletedTask;
+        Port = port;
+        try
+        {
+            var listener = new TcpListener(IPAddress.Any, port);
+            listener.Start();
+            _listener = listener;
+            Error = null;
+            _stop = new CancellationTokenSource();
+            _ = Task.Run(() => AcceptLoopAsync(listener, _stop.Token));
+            _logger.LogInformation("Dispositivos na rede: servindo na porta {Port}", port);
+        }
+        catch (SocketException ex)
+        {
+            Error = $"Não deu para abrir a porta {port}: {ex.Message}";
+            _logger.LogWarning("Dispositivos na rede: {Error}", Error);
+        }
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync()
+    {
+        _stop?.Cancel();
+        _listener?.Stop();
+        _listener = null;
+        List<Session> sessions;
+        lock (_gate)
+        {
+            sessions = [.. _sessions.Values];
+            _sessions.Clear();
+        }
+        foreach (var session in sessions)
+            await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync();
+
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
+            {
+                break;
+            }
+            _ = Task.Run(() => ServeAsync(client, cancellationToken), CancellationToken.None);
+        }
+    }
+
+    private async Task ServeAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        using var _ = client;
+        client.NoDelay = true;
+        var stream = client.GetStream();
+        HttpRequestHead? head;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            head = await HttpRequestHead.ReadAsync(stream, timeout.Token);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+            return;
+        }
+        if (head is null || head.Method != "GET")
+            return;
+
+        try
+        {
+            if (head.Path == "/ws" && head.IsWebSocket)
+                await ServeWebSocketAsync(stream, head, cancellationToken);
+            else if (head.Path is "/" or "/index.html")
+                await RespondAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page), cancellationToken);
+            else
+                await RespondAsync(stream, "404 Not Found", "text/plain; charset=utf-8", "Não encontrado"u8.ToArray(), cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            _logger.LogDebug("Dispositivo na rede: conexão caiu ({Message})", ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Dispositivo na rede: falha na conexão");
+        }
+    }
+
+    private static async Task RespondAsync(Stream stream, string status, string type, byte[] body, CancellationToken cancellationToken)
+    {
+        var header = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(header), cancellationToken);
+        await stream.WriteAsync(body, cancellationToken);
+    }
+
+    private async Task ServeWebSocketAsync(Stream stream, HttpRequestHead head, CancellationToken cancellationToken)
+    {
+        NetworkPairing? pairing;
+        lock (_gate)
+            pairing = _pairings.FirstOrDefault(p => CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(p.Token), Encoding.UTF8.GetBytes(head.QueryValue("t") ?? string.Empty)));
+        if (pairing is null)
+        {
+            await RespondAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Código inválido"u8.ToArray(), cancellationToken);
+            return;
+        }
+
+        var width = Math.Clamp(int.TryParse(head.QueryValue("w"), out var w) ? w : 1016, 64, 4096);
+        var height = Math.Clamp(int.TryParse(head.QueryValue("h"), out var h) ? h : 592, 64, 4096);
+        var accept = HttpRequestHead.AcceptKey(head.Headers["sec-websocket-key"]);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"),
+            cancellationToken);
+        using var socket = WebSocket.CreateFromStream(stream, new WebSocketCreationOptions
+        {
+            IsServer = true,
+            KeepAliveInterval = TimeSpan.FromSeconds(20),
+        });
+
+        var session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, cancellationToken);
+        Session? replaced;
+        lock (_gate)
+        {
+            _sessions.Remove(pairing.Id, out replaced);
+            _sessions[pairing.Id] = session;
+        }
+        // O mesmo aparelho abriu de novo (outra aba, ou voltou do bloqueio): a conexão velha sai.
+        if (replaced is not null)
+            await replaced.CloseAsync();
+        Changed?.Invoke();
+        try
+        {
+            await session.RunAsync(cancellationToken);
+        }
+        finally
+        {
+            lock (_gate)
+                if (_sessions.TryGetValue(pairing.Id, out var current) && ReferenceEquals(current, session))
+                    _sessions.Remove(pairing.Id);
+            await session.CloseAsync();
+            Changed?.Invoke();
+        }
+    }
+
+    private List<NetworkPairing> Load()
+    {
+        try
+        {
+            if (File.Exists(_path))
+                return JsonSerializer.Deserialize<List<NetworkPairing>>(File.ReadAllText(_path), Json) ?? [];
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Não deu para ler os aparelhos pareados: {Message}", ex.Message);
+        }
+        return [];
+    }
+
+    private void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            File.WriteAllText(_path, JsonSerializer.Serialize(_pairings, Json));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Não deu para gravar os aparelhos pareados: {Message}", ex.Message);
+        }
+    }
+
+    /// <summary>Uma conexão de um aparelho: o painel do perfil dele, a imagem que vai e os toques que voltam.</summary>
+    private sealed class Session
+    {
+        private readonly NetworkDevices _owner;
+        private readonly NetworkPairing _pairing;
+        private readonly WebSocket _socket;
+        private readonly PageBuffer _buffer;
+        private readonly GestureRecognizer _gestures = new();
+        private readonly Lock _touchGate = new();
+        private readonly CancellationTokenSource _closing = new();
+        private (TouchContact Contact, int X, int Y)? _injected;
+        private DashboardHost? _host;
+        private int _closed;
+
+        private Session(NetworkDevices owner, NetworkPairing pairing, WebSocket socket, PageBuffer buffer)
+        {
+            _owner = owner;
+            _pairing = pairing;
+            _socket = socket;
+            _buffer = buffer;
+        }
+
+        private string Key => $"net-{_pairing.Id:N}";
+
+        public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
+            CancellationToken cancellationToken)
+        {
+            var store = new ProfileStore(owner._primary.Options.DataDirectory);
+            var profiles = store.Load().ToList();
+            var deviceId = pairing.Id.ToString("D");
+            if (ProfileStore.Match(profiles, DeviceKind.Phone, deviceId) is not { } profile)
+            {
+                profile = new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height };
+                profiles.Add(profile);
+                store.Save(profiles);
+            }
+            else if (profile.Width != size.Width || profile.Height != size.Height)
+            {
+                // A tela de lá mudou (girou, outra janela): a grade sai do tamanho novo.
+                var resized = profile with { Width = size.Width, Height = size.Height, Columns = 0, Rows = 0 };
+                profiles[profiles.IndexOf(profile)] = resized;
+                store.Save(profiles);
+                profile = resized;
+            }
+
+            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen));
+            var options = store.OptionsFor(profile, owner._primary.Options with { SharedPlugins = owner._primary.Plugins });
+            session._host = new DashboardHost(options, session._buffer, owner._loggers);
+            await session._host.StartAsync(cancellationToken);
+            await session._host.ActivateAsync(true, cancellationToken);
+            owner._agent.RegisterLocal(session.Key, pairing.Name, profile.Name, session._host);
+            owner._logger.LogInformation("{Name} conectou pela rede ({Size})", pairing.Name, profile.Screen);
+            return session;
+        }
+
+        public async Task RunAsync(CancellationToken cancellationToken)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+            var receive = ReceiveLoopAsync(linked.Token);
+            using var timer = new PeriodicTimer(Tick);
+            try
+            {
+                while (_socket.State == WebSocketState.Open && await timer.WaitForNextTickAsync(linked.Token))
+                {
+                    PollTouch();
+                    if (_buffer.TakeDirty() is { } band)
+                        await SendAsync(band, linked.Token);
+                    if (receive.IsCompleted)
+                        break;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            await _closing.CancelAsync();
+            try
+            {
+                await receive;
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException)
+            {
+            }
+        }
+
+        // Cabeçalho de 8 bytes (linha do topo, linhas, largura e altura da tela, u16 little-endian) e as linhas em RGB565.
+        private Task SendAsync((int Top, int Rows, byte[] Pixels) band, CancellationToken cancellationToken)
+        {
+            var message = new byte[8 + band.Pixels.Length];
+            BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(0), (ushort)band.Top);
+            BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(2), (ushort)band.Rows);
+            BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(4), (ushort)_buffer.Size.Width);
+            BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(6), (ushort)_buffer.Size.Height);
+            band.Pixels.CopyTo(message, 8);
+            return _socket.SendAsync(message, WebSocketMessageType.Binary, true, cancellationToken);
+        }
+
+        // Toques em texto: "d x y" enquanto o dedo está na tela, "u x y" ao soltar, em pixels da tela de lá.
+        private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
+        {
+            var buffer = new byte[256];
+            while (_socket.State == WebSocketState.Open)
+            {
+                var result = await _socket.ReceiveAsync(buffer, cancellationToken);
+                if (result.MessageType == WebSocketMessageType.Close)
+                    return;
+                if (result.MessageType != WebSocketMessageType.Text || !result.EndOfMessage)
+                    continue;
+                var parts = Encoding.ASCII.GetString(buffer, 0, result.Count).Split(' ');
+                if (parts.Length != 3 || !int.TryParse(parts[1], out var x) || !int.TryParse(parts[2], out var y))
+                    continue;
+                var contact = parts[0] == "u" ? TouchContact.Up : TouchContact.Down;
+                lock (_touchGate)
+                    _injected = (contact, Math.Clamp(x, 0, _buffer.Size.Width - 1), Math.Clamp(y, 0, _buffer.Size.Height - 1));
+            }
+        }
+
+        // Como a WigiDash virtual: o Down vale até chegar o Up, e o Up vale uma leitura só.
+        private void PollTouch()
+        {
+            TouchSample sample;
+            lock (_touchGate)
+            {
+                sample = _injected is { } injected
+                    ? new TouchSample(injected.Contact, injected.X, injected.Y, 0, false)
+                    : new TouchSample(TouchContact.None, 0, 0, 0, false);
+                if (_injected is { Contact: TouchContact.Up })
+                    _injected = null;
+            }
+            if (_host is { } host)
+                foreach (var gesture in _gestures.Process(sample))
+                    _ = host.HandleGestureAsync(gesture, CancellationToken.None);
+        }
+
+        public async Task CloseAsync()
+        {
+            if (Interlocked.Exchange(ref _closed, 1) == 1)
+                return;
+            await _closing.CancelAsync();
+            try
+            {
+                if (_socket.State == WebSocketState.Open)
+                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException)
+            {
+            }
+            _owner._agent.UnregisterLocal(Key);
+            if (_host is not null)
+                await _host.DisposeAsync();
+            _owner._logger.LogInformation("{Name} saiu da rede", _pairing.Name);
+        }
+    }
+
+    // A página que o aparelho abre. Sem nada de fora: canvas, WebSocket e toques.
+    private const string Page = """
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>OpenWigiDash</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+#s{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#c9cbd3;font:15px system-ui,sans-serif;background:#121318d0;padding:10px 14px;border-radius:8px;text-align:center;max-width:80%}
+#f{position:fixed;right:10px;bottom:10px;opacity:.6;font:13px system-ui,sans-serif;background:#121318;color:#c9cbd3;border:1px solid #444;border-radius:6px;padding:6px 10px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="s">Conectando ao PC…</div>
+<button id="f">Tela cheia</button>
+<script>
+const t = new URLSearchParams(location.search).get('t');
+const c = document.getElementById('c'), g = c.getContext('2d'), s = document.getElementById('s'), f = document.getElementById('f');
+let ws = null, down = false, retry = null;
+
+function size() {
+  const r = Math.min(window.devicePixelRatio || 1, 1.5);
+  return [Math.round(innerWidth * r), Math.round(innerHeight * r)];
+}
+
+function connect() {
+  retry = null;
+  if (!t) { s.textContent = 'Abra o link de pareamento do OpenWigiDash (o do QR, com o código).'; return; }
+  const [w, h] = size();
+  ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(t)}&w=${w}&h=${h}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { s.style.display = 'none'; };
+  ws.onmessage = e => {
+    const v = new DataView(e.data);
+    const top = v.getUint16(0, true), rows = v.getUint16(2, true), W = v.getUint16(4, true), H = v.getUint16(6, true);
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const d = g.createImageData(W, rows), p = d.data, src = new Uint16Array(e.data, 8, W * rows);
+    for (let i = 0, j = 0; i < src.length; i++, j += 4) {
+      const x = src[i];
+      p[j] = ((x >> 8) & 0xF8) | (x >> 13);
+      p[j + 1] = ((x >> 3) & 0xFC) | ((x >> 9) & 3);
+      p[j + 2] = ((x << 3) & 0xF8) | ((x >> 2) & 7);
+      p[j + 3] = 255;
+    }
+    g.putImageData(d, 0, top);
+  };
+  ws.onclose = () => {
+    s.style.display = '';
+    s.textContent = 'Sem conexão com o PC. Tentando de novo…';
+    if (!retry) retry = setTimeout(connect, 2000);
+  };
+}
+
+function point(e) {
+  const r = c.getBoundingClientRect();
+  const sc = Math.min(r.width / c.width, r.height / c.height);
+  const ox = (r.width - c.width * sc) / 2, oy = (r.height - c.height * sc) / 2;
+  const x = Math.max(0, Math.min(c.width - 1, Math.round((e.clientX - r.left - ox) / sc)));
+  const y = Math.max(0, Math.min(c.height - 1, Math.round((e.clientY - r.top - oy) / sc)));
+  return [x, y];
+}
+
+function send(kind, e) {
+  if (ws && ws.readyState === 1 && c.width > 0) { const [x, y] = point(e); ws.send(kind + ' ' + x + ' ' + y); }
+}
+
+c.addEventListener('pointerdown', e => { down = true; c.setPointerCapture(e.pointerId); send('d', e); });
+c.addEventListener('pointermove', e => { if (down) send('d', e); });
+c.addEventListener('pointerup', e => { if (down) { down = false; send('u', e); } });
+c.addEventListener('pointercancel', e => { if (down) { down = false; send('u', e); } });
+c.addEventListener('contextmenu', e => e.preventDefault());
+f.onclick = () => {
+  const el = document.documentElement;
+  if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  f.style.display = 'none';
+};
+let resizing = null;
+addEventListener('resize', () => {
+  clearTimeout(resizing);
+  // Girou ou mudou a janela: reconecta com o tamanho novo, e o PC refaz a grade.
+  resizing = setTimeout(() => { if (ws && ws.readyState === 1) ws.close(); }, 800);
+});
+connect();
+</script>
+</body>
+</html>
+""";
+}

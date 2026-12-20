@@ -19,7 +19,8 @@ public sealed class ManagerSettings
     private sealed record Stored(bool DarkMode = true, int? Brightness = null, bool ShowWidgetNames = true, bool StartWithWindows = true,
         WindowPlacement? Window = null, bool CheckPluginUpdates = true, DateTimeOffset? LastPluginUpdateCheck = null,
         bool CheckAppUpdates = true, bool BetaAppUpdates = false, DateTimeOffset? LastAppUpdateCheck = null, string? NotifiedAppUpdate = null,
-        WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, MonitorWindowOptions? MonitorWindow = null);
+        WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, MonitorWindowOptions? MonitorWindow = null,
+        bool NetworkDevices = false);
 
     /// <summary>Onde a janela estava ao fechar: posição e tamanho fora do maximizado, e se estava maximizada.</summary>
     public sealed record WindowPlacement(double Left, double Top, double Width, double Height, bool Maximized);
@@ -140,6 +141,20 @@ public sealed class ManagerSettings
             if (_stored.AddWidgetGrouping == value)
                 return;
             _stored = _stored with { AddWidgetGrouping = value };
+            Save();
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>Celular e outros PCs na rede podem ser dispositivos (o manager abre o servidor da página).</summary>
+    public bool NetworkDevices
+    {
+        get => _stored.NetworkDevices;
+        set
+        {
+            if (_stored.NetworkDevices == value)
+                return;
+            _stored = _stored with { NetworkDevices = value };
             Save();
             Changed?.Invoke();
         }
