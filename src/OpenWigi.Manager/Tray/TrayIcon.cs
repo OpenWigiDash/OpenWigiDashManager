@@ -10,8 +10,8 @@ namespace OpenWigi.Manager.Tray;
 
 /// <summary>
 /// Ícone da bandeja (assets/branding/tray). O ponto no canto resume tudo o que este PC projeta e exibe: verde = todo
-/// dispositivo conectado mostra o painel deste usuário e toda tela de outro PC recebe imagem; âmbar = algum precisa de
-/// atenção (WigiDash com outra sessão, tela de outro PC sem conexão); cinza = nada mostrando (sem serviço ou sem
+/// dispositivo conectado mostra o painel deste usuário; âmbar = algum precisa de
+/// atenção (WigiDash com outra sessão); cinza = nada mostrando (sem serviço ou sem
 /// dispositivo). Celular pareado e desligado não conta. Há uma versão para a barra de tarefas escura e outra para a
 /// clara, trocada quando o usuário muda o tema do Windows.
 /// </summary>
@@ -25,7 +25,6 @@ public sealed class TrayIcon : IDisposable
     private readonly UserPreferenceChangedEventHandler _onTheme;
     private readonly Dictionary<string, Icon> _cache = [];
     private string? _shown;
-    private readonly Func<IReadOnlyList<TrayDisplay>> _displays;
     private readonly ToolStripSeparator _devicesEnd = new();
     private readonly List<ToolStripItem> _deviceItems = [];
     private Action? _balloonClick;
@@ -35,13 +34,11 @@ public sealed class TrayIcon : IDisposable
     private string _pendingText = "";
 
     /// <param name="post">Leva a atualização para a thread da UI (o agente avisa de outra thread).</param>
-    /// <param name="displays">As telas de outros PCs que este PC exibe (ligadas), com o estado de cada uma.</param>
     /// <param name="openRoute">Abre o manager numa página (o "Conexões..." do menu).</param>
     public TrayIcon(AgentClient agent, Action<Action> post, Action open, Action openPreview, Action exit,
-        Func<IReadOnlyList<TrayDisplay>> displays, Action<string> openRoute)
+        Action<string> openRoute)
     {
         _agent = agent;
-        _displays = displays;
         _onChanged = () => post(Update);
         _onTheme = (_, e) =>
         {
@@ -199,10 +196,6 @@ public sealed class TrayIcon : IDisposable
             foreach (var device in _agent.DeviceViews.Where(d => d.Local))
                 items.Add(new TrayItem(device.Name, "mostrando o seu painel", TrayState.Ok));
         }
-        foreach (var display in _displays())
-            items.Add(display.Live
-                ? new TrayItem(display.Name, "recebendo a tela do outro PC", TrayState.Ok)
-                : new TrayItem(display.Name, string.IsNullOrEmpty(display.Reason) ? "sem conexão" : display.Reason, TrayState.Attention));
         return items;
     }
 
@@ -264,12 +257,10 @@ public enum TrayState
     /// <summary>Nada mostrando: sem serviço ou sem dispositivo conectado.</summary>
     Idle,
 
-    /// <summary>Todo dispositivo conectado e toda tela de outro PC estão certos.</summary>
+    /// <summary>Todo dispositivo conectado está certo.</summary>
     Ok,
 
     /// <summary>Algum dispositivo ou tela precisa de atenção.</summary>
     Attention,
 }
 
-/// <summary>Uma tela de outro PC que este PC exibe, para a bandeja.</summary>
-public sealed record TrayDisplay(string Name, bool Live, string Reason);

@@ -19,7 +19,7 @@ public sealed record ProfileDevice(string DeviceId, string Label, ProfileTarget 
 /// Dá para trocar o perfil de um dispositivo, deixar perfis guardados, duplicar, exportar e importar. Quem abre os
 /// painéis (App, AgentClient, NetworkDevices) escuta <see cref="Reassigned"/> e abre de novo o dispositivo que mudou.
 /// </summary>
-public sealed class ProfileLibrary(AgentClient agent, ManagerSettings settings, NetworkDevices network)
+public sealed class ProfileLibrary(AgentClient agent, NetworkDevices network)
 {
     private static ProfileStore Store => ManagerPaths.Profiles;
 
@@ -49,17 +49,12 @@ public sealed class ProfileLibrary(AgentClient agent, ManagerSettings settings, 
                 var id = view.Entry.HardwareId.ToString("D");
                 list.Add(new ProfileDevice(id, view.Name, new ProfileTarget(id, DeviceKind.WigiDash)));
             }
-            foreach (var window in settings.ScreenWindows.Where(w => w.Kind == ScreenWindowKind.Monitor))
-            {
-                // O tamanho certo vem quando a janela abre; até lá, o do lugar onde ela foi posta.
-                var placed = window.Placement;
-                list.Add(new ProfileDevice(window.MonitorKey, window.Name, new ProfileTarget(window.MonitorKey, DeviceKind.Monitor,
-                    placed?.Width ?? 0, placed?.Height ?? 0, window.Columns, window.Rows)));
-            }
             foreach (var pairing in network.Pairings)
             {
+                // Tela deste PC (deck do Viewer aqui): o antigo dispositivo virtual, um monitor.
                 var id = pairing.Id.ToString("D");
-                list.Add(new ProfileDevice(id, pairing.Name, new ProfileTarget(id, DeviceKind.Phone, 0, 0, pairing.Columns, pairing.Rows)));
+                list.Add(new ProfileDevice(id, pairing.Name, new ProfileTarget(id, pairing.ThisPc ? DeviceKind.Monitor : DeviceKind.Phone,
+                    0, 0, pairing.Columns, pairing.Rows)));
             }
             return list;
         }
