@@ -19,7 +19,8 @@ namespace OpenWigi.Manager.Services;
 /// </summary>
 public sealed class PluginStore : IDisposable
 {
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromDays(1);
+    // Como a versão nova do Manager (AppUpdates): procura a cada hora. A consulta ao nuget.org é leve.
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromHours(1);
 
     private readonly ManagerSettings _settings;
     private readonly DashboardHost _dashboard;
@@ -46,8 +47,8 @@ public sealed class PluginStore : IDisposable
         _icons = new PluginIconCache(_http, _feed, PluginIconCache.DefaultCacheDirectory);
         _verified = new VerifiedListSource(_http, VerifiedListSource.DefaultCacheFile);
         _feed.Policy = _verified.LoadCached();
-        // Checagem diária em segundo plano: confere de hora em hora se já passou um dia da última.
-        _timer = new Timer(_ => _ = BackgroundCheckAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1));
+        // Checagem de hora em hora em segundo plano: confere a cada 10 minutos se já passou uma hora da última.
+        _timer = new Timer(_ => _ = BackgroundCheckAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(10));
     }
 
     /// <summary>Algo mudou (instalados, atualizações, reiniciar).</summary>
@@ -72,12 +73,23 @@ public sealed class PluginStore : IDisposable
     public Task<IReadOnlyList<FeedPackage>> SearchAsync(string? query, CancellationToken cancellationToken) =>
         _feed.SearchAsync(string.IsNullOrWhiteSpace(query) ? null : query.Trim(), take: 30, cancellationToken);
 
-    /// <summary>Compara os instalados com o feed. Sem rede, a exceção sobe para a tela mostrar.</summary>
+    /// <summary>
+    /// A Loja procurando (ao abrir ou no botão). Sem rede, a exceção sobe para a tela mostrar. Não adia a checagem
+    /// em segundo plano, e o que a pessoa já está vendo na Loja não vira toast depois.
+    /// </summary>
     public async Task CheckUpdatesAsync(CancellationToken cancellationToken = default)
+    {
+        await LoadUpdatesAsync(cancellationToken);
+        var notified = new HashSet<string>(_settings.NotifiedPluginUpdates, StringComparer.OrdinalIgnoreCase);
+        if (_updates.Aggregate(false, (added, u) => notified.Add($"{u.Key}@{u.Value.Original}") | added))
+            _settings.NotifiedPluginUpdates = notified.ToList();
+    }
+
+    // Compara os instalados com o feed. O sino da bandeja e o número no menu "Loja" seguem o resultado (Changed).
+    private async Task LoadUpdatesAsync(CancellationToken cancellationToken = default)
     {
         var updates = await _installer.CheckUpdatesAsync(cancellationToken);
         _updates = updates.ToDictionary(u => u.Plugin.PackageId!, u => u.Version, StringComparer.OrdinalIgnoreCase);
-        _settings.LastPluginUpdateCheck = DateTimeOffset.UtcNow;
         Changed?.Invoke();
     }
 
@@ -117,8 +129,9 @@ public sealed class PluginStore : IDisposable
             return;
         try
         {
+            _settings.LastPluginUpdateCheck = DateTimeOffset.UtcNow;
             await RefreshPolicyAsync();
-            await CheckUpdatesAsync();
+            await LoadUpdatesAsync();
             await CheckNewPluginsAsync();
             await NotifyAsync();
         }

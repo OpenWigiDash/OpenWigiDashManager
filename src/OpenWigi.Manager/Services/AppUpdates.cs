@@ -18,7 +18,7 @@ namespace OpenWigi.Manager.Services;
 /// </summary>
 public sealed class AppUpdates : IDisposable
 {
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromDays(1);
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromHours(1);
 
     private readonly ManagerSettings _settings;
     private readonly ILogger _logger;
