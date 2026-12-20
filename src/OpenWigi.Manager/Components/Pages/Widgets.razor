@@ -121,6 +121,13 @@
                     </MudTooltip>
                     <MudSwitch T="bool" Value="Settings.ShowWidgetNames" ValueChanged="v => Settings.ShowWidgetNames = v"
                                Color="Color.Primary" Size="Size.Small">Mostrar nomes</MudSwitch>
+                    @* Caber: o Canvas inteiro na área livre. 100%: um pixel do aparelho por pixel da tela do PC (rola). *@
+                    <MudButtonGroup Size="Size.Small" Variant="Variant.Outlined">
+                        <MudButton Color="@(_actualSize ? Color.Default : Color.Primary)" OnClick="() => _actualSize = false"
+                                   title="O Canvas inteiro na área livre">Caber</MudButton>
+                        <MudButton Color="@(_actualSize ? Color.Primary : Color.Default)" OnClick="() => _actualSize = true"
+                                   title="Um pixel do aparelho por pixel desta tela">100%</MudButton>
+                    </MudButtonGroup>
                     <MudButton StartIcon="@Icons.Material.Filled.Widgets" Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAddWidget">
                         Adicionar widget
                     </MudButton>
@@ -129,7 +136,11 @@
                    de composição) não entrega o arrastar nativo do Windows, e por RDP ele simplesmente não acontece. *@
                 @* Janela do Canvas: quando a altura livre fica abaixo do mínimo do Canvas, ele rola aqui dentro, e
                    não a tela: o carrossel de páginas fica sempre à vista. *@
-                <div class="owd-canvas-viewport">
+                @if (SmallCellWarning() is { } small)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@small</MudAlert>
+                }
+                <div class="owd-canvas-viewport @(_actualSize ? "actual" : "")">
                 <div class="owd-grid owd-canvas @(_dragging is null ? "" : "dragging") @(_resizing is null ? "" : "resizing")" @ref="_grid"
                      style="@GridStyle() @PageStyle(CurrentPage)"
                      @onpointermove="Move" @onpointerup="Release" @onpointerleave="Cancel" @onpointercancel="Cancel"
@@ -468,6 +479,7 @@
                         {
                             <div class="owd-page-drop-label">@(drop == "drop-ok" ? "Soltar para mover" : "Não cabe")</div>
                         }
+                        <div class="owd-thumb-box">
                         <div class="owd-thumb-grid" style="@ThumbGridStyle() @PageStyle(thumb)" role="button" tabindex="0" @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
                             @foreach (var w in thumb.Widgets)
                             {
@@ -480,6 +492,7 @@
                                     }
                                 </div>
                             }
+                        </div>
                         </div>
                         @if (_renamingPage == index)
                         {
@@ -688,6 +701,19 @@
     private string GridStyle() => GridCss.Style(Grid);
 
     private string ThumbGridStyle() => GridCss.ThumbStyle(Grid);
+
+    private bool _actualSize;
+
+    // Célula pequena no aparelho: tile 1x1 vira um alvo de toque difícil e o texto some. A conta é em pixels do
+    // aparelho (o Viewer manda no máximo 1,5 pixel por ponto), então 56 px ficam em torno de 37 pontos.
+    private string? SmallCellWarning()
+    {
+        var (width, height) = GridCss.CellSize(Grid);
+        if (Math.Min(width, height) >= GridCss.SmallCell)
+            return null;
+        return $"As células deste dispositivo ficaram pequenas ({width:0} x {height:0} px): widgets de uma célula ficam " +
+            "difíceis de tocar e de ler no aparelho. Use widgets maiores ou menos colunas e linhas (em Conexões, na grade do aparelho).";
+    }
 
     // Moldura do tile em pixels do aparelho; o CSS converte para a escala da grade (--owd-px).
     private string TileStyle(WidgetPlacement placement, LayoutPage? page)
