@@ -28,7 +28,7 @@
                         <tr>
                             <td>
                                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                                    <MudIcon Icon="@(device.Entry.Kind == DeviceKind.Virtual ? Icons.Material.Filled.DesktopWindows : Icons.Material.Filled.Usb)" Size="Size.Small" />
+                                    <MudIcon Icon="@IconOf(device)" Size="Size.Small" />
                                     <span>@device.Name</span>
                                 </MudStack>
                                 <MudText Typo="Typo.caption" Color="Color.Secondary">@device.Entry.Width x @device.Entry.Height</MudText>
@@ -77,8 +77,14 @@
 
     private void Refresh() => InvokeAsync(StateHasChanged);
 
+    private static string IconOf(AgentClient.DeviceView device) =>
+        device.Local ? Icons.Material.Filled.Monitor
+        : device.Entry.Kind == DeviceKind.Virtual ? Icons.Material.Filled.DesktopWindows
+        : Icons.Material.Filled.Usb;
+
     private static string StateOf(AgentClient.DeviceView device) =>
-        !device.Entry.Connected ? "Desconectado"
+        device.Local ? "Janela no monitor"
+        : !device.Entry.Connected ? "Desconectado"
         : device.IsOwner ? "Com você"
         : "Com outra sessão ou bloqueado";
 

@@ -75,6 +75,15 @@ Ajustes > Janela no monitor mostra a tela do aparelho numa janela sem borda, pre
 
 O plano é a janela virar um dispositivo próprio, com a grade que couber nela: ver a fase multidispositivo.
 
+### Janela como dispositivo próprio
+
+Com **Usar a janela como um dispositivo próprio** (Ajustes), a janela deixa de espelhar a WigiDash e vira um
+dispositivo do manager (`LocalDevice`): perfil `Monitor` com a tela do tamanho da janela em pixels físicos, painel
+próprio com os plugins do principal, e o toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Nesse
+modo a janela não guarda a proporção da WigiDash. Mudar o tamanho dela refaz a grade (widget que não couber sai; a
+cópia do layout fica em `backups`). O monitor aparece em **Dispositivos** e no seletor do editor, que desenha a grade
+na proporção dele.
+
 ## Perfis por dispositivo
 
 Cada dispositivo (WigiDash, janela no monitor, celular) mostra um perfil: páginas e widgets numa grade do tamanho da

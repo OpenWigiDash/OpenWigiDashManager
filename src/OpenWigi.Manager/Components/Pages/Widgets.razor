@@ -131,7 +131,7 @@
                    não a tela: o carrossel de páginas fica sempre à vista. *@
                 <div class="owd-canvas-viewport">
                 <div class="owd-grid owd-canvas @(_dragging is null ? "" : "dragging") @(_resizing is null ? "" : "resizing")" @ref="_grid"
-                     style="@PageStyle(CurrentPage)"
+                     style="@GridStyle() @PageStyle(CurrentPage)"
                      @onpointermove="Move" @onpointerup="Release" @onpointerleave="Cancel" @onpointercancel="Cancel"
                      @oncontextmenu="OpenCanvasMenu" @oncontextmenu:preventDefault="true">
                     @foreach (var cell in FreeCells())
@@ -191,8 +191,8 @@
                         }
                         else if (_hover is { } target)
                         {
-                            var c = Math.Clamp(target.Column, 0, WidgetGrid.Columns - dragged.Size.Columns);
-                            var r = Math.Clamp(target.Row, 0, WidgetGrid.Rows - dragged.Size.Rows);
+                            var c = Math.Clamp(target.Column, 0, Grid.Columns - dragged.Size.Columns);
+                            var r = Math.Clamp(target.Row, 0, Grid.Rows - dragged.Size.Rows);
                             <div class="owd-drop @(Fits(dragged, target) ? "ok" : "bad")"
                                  style="grid-column: @(c + 2) / span @dragged.Size.Columns; grid-row: @(r + 2) / span @dragged.Size.Rows"></div>
                         }
@@ -468,7 +468,7 @@
                         {
                             <div class="owd-page-drop-label">@(drop == "drop-ok" ? "Soltar para mover" : "Não cabe")</div>
                         }
-                        <div class="owd-thumb-grid" style="@PageStyle(thumb)" role="button" tabindex="0" @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
+                        <div class="owd-thumb-grid" style="@ThumbGridStyle() @PageStyle(thumb)" role="button" tabindex="0" @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
                             @foreach (var w in thumb.Widgets)
                             {
                                 <div @key="w.InstanceId" class="owd-thumb-widget"
@@ -672,8 +672,8 @@
 
     private IEnumerable<(int Column, int Row)> FreeCells()
     {
-        for (var row = 0; row < WidgetGrid.Rows; row++)
-            for (var column = 0; column < WidgetGrid.Columns; column++)
+        for (var row = 0; row < Grid.Rows; row++)
+            for (var column = 0; column < Grid.Columns; column++)
                 if (CurrentPage is null || !CurrentPage.Widgets.Any(w => w.Overlaps(column, row, WidgetSize.Mini)))
                     yield return (column, row);
     }
@@ -682,10 +682,17 @@
     private static string PageStyle(LayoutPage? page) =>
         page is null ? "" : $"--owd-page-bg: {page.Frame.Background}";
 
+    /// <summary>A grade do dispositivo editado (a WigiDash é 10x8 em 1016x592; o monitor tem a dele).</summary>
+    private GridGeometry Grid => Dashboard.Grid;
+
+    private string GridStyle() => GridCss.Style(Grid);
+
+    private string ThumbGridStyle() => GridCss.ThumbStyle(Grid);
+
     // Moldura do tile em pixels do aparelho; o CSS converte para a escala da grade (--owd-px).
-    private static string TileStyle(WidgetPlacement placement, LayoutPage? page)
+    private string TileStyle(WidgetPlacement placement, LayoutPage? page)
     {
-        var shape = new TileShape(placement.Bounds, page?.Frame ?? TileFrame.Default);
+        var shape = new TileShape(placement.BoundsIn(Grid), page?.Frame ?? TileFrame.Default);
         var frame = shape.Frame!;
         return $"--owd-spacing: {frame.Spacing}; --owd-border: {frame.Border}; --owd-radius: {shape.OuterRadius}; --owd-border-color: {frame.BorderColor}";
     }
@@ -742,7 +749,7 @@
         Dashboard.AvailableWidgets.FirstOrDefault(w => w.Manifest.Id == widgetId)?.Manifest.SupportedSizes ?? [];
 
     private bool FitsAt(WidgetPlacement placement, int column, int row, WidgetSize size) =>
-        column + size.Columns <= WidgetGrid.Columns && row + size.Rows <= WidgetGrid.Rows &&
+        column + size.Columns <= Grid.Columns && row + size.Rows <= Grid.Rows &&
         CurrentPage?.Widgets.Any(w => w != placement && w.Overlaps(column, row, size)) != true;
 
     private async Task Resize(Guid instanceId, WidgetSize size)
@@ -916,13 +923,13 @@
         var (x, y, width, height) = (_gridRect[0], _gridRect[1], Math.Max(1, _gridRect[2]), Math.Max(1, _gridRect[3]));
         // Em pixels do aparelho; a célula é a última que começa antes do ponteiro (folga e espaço contam
         // para a célula vizinha).
-        var deviceX = (clientX - x) * WidgetGrid.Screen.Width / width;
-        var deviceY = (clientY - y) * WidgetGrid.Screen.Height / height;
+        var deviceX = (clientX - x) * Grid.Screen.Width / width;
+        var deviceY = (clientY - y) * Grid.Screen.Height / height;
         var column = 0;
-        while (column + 1 < WidgetGrid.Columns && WidgetGrid.ColumnX(column + 1) <= deviceX)
+        while (column + 1 < Grid.Columns && Grid.ColumnX(column + 1) <= deviceX)
             column++;
         var row = 0;
-        while (row + 1 < WidgetGrid.Rows && WidgetGrid.RowY(row + 1) <= deviceY)
+        while (row + 1 < Grid.Rows && Grid.RowY(row + 1) <= deviceY)
             row++;
         return (column, row);
     }
@@ -979,14 +986,14 @@
 
     private bool Fits(WidgetPlacement placement, (int Column, int Row) at) =>
         at.Column >= 0 && at.Row >= 0 &&
-        at.Column + placement.Size.Columns <= WidgetGrid.Columns && at.Row + placement.Size.Rows <= WidgetGrid.Rows &&
+        at.Column + placement.Size.Columns <= Grid.Columns && at.Row + placement.Size.Rows <= Grid.Rows &&
         CurrentPage?.Widgets.Any(w => w != placement && w.Overlaps(at.Column, at.Row, placement.Size)) != true;
 
     // Solto em cima de um único widget do mesmo tamanho (o resto da área livre): troca com ele.
     private WidgetPlacement? SwapTarget(WidgetPlacement placement, (int Column, int Row) at)
     {
-        var column = Math.Clamp(at.Column, 0, WidgetGrid.Columns - placement.Size.Columns);
-        var row = Math.Clamp(at.Row, 0, WidgetGrid.Rows - placement.Size.Rows);
+        var column = Math.Clamp(at.Column, 0, Grid.Columns - placement.Size.Columns);
+        var row = Math.Clamp(at.Row, 0, Grid.Rows - placement.Size.Rows);
         var under = CurrentPage?.Widgets.Where(w => w != placement && w.Overlaps(column, row, placement.Size)).ToList();
         return under is [var other] && other.Size == placement.Size ? other : null;
     }
@@ -1071,8 +1078,8 @@
         Guid? except = clip.Mode == ClipMode.Cut ? source.InstanceId : null;
         if (cell is not { } c)
             return page.FindPlace(source.Size, (source.Column, source.Row), except);
-        var column = Math.Clamp(c.Column, 0, Math.Max(0, WidgetGrid.Columns - source.Size.Columns));
-        var row = Math.Clamp(c.Row, 0, Math.Max(0, WidgetGrid.Rows - source.Size.Rows));
+        var column = Math.Clamp(c.Column, 0, Math.Max(0, Grid.Columns - source.Size.Columns));
+        var row = Math.Clamp(c.Row, 0, Math.Max(0, Grid.Rows - source.Size.Rows));
         return page.CanPlace(column, row, source.Size, except) ? (column, row) : null;
     }
 

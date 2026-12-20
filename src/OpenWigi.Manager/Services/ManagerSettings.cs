@@ -341,8 +341,11 @@ public enum MonitorLayer
 /// <param name="Enabled">A janela está aberta.</param>
 /// <param name="Layer">Camada da janela.</param>
 /// <param name="Placement">Monitor e lugar dentro dele; null = nunca foi posta, abre no monitor principal.</param>
+/// <param name="OwnDevice">
+/// A janela é um dispositivo próprio, com perfil e grade do tamanho dela, em vez de espelhar a WigiDash.
+/// </param>
 public sealed record MonitorWindowOptions(bool Enabled = false, MonitorLayer Layer = MonitorLayer.Topmost,
-    MonitorPlacement? Placement = null);
+    MonitorPlacement? Placement = null, bool OwnDevice = false);
 
 /// <summary>
 /// Lugar da janela no monitor, em pixels físicos e relativo ao canto do monitor, para ela voltar ao mesmo
