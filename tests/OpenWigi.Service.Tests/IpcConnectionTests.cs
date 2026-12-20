@@ -27,7 +27,30 @@ public class IpcConnectionTests
         new DeviceStatus(true, Guid.NewGuid(), "WigiDash-1.0", Reconnecting: true),
         new ServiceScreenSettings(false),
         new TurnOffMonitors(),
+        new SetExtraVirtualDevices(2),
+        new ForDevice("virtual-1", new ShowPage(0, Transition.None)),
+        new ForDevice("usb-1", new Ownership(false, "Outra sessão")),
     ];
+
+    [Fact]
+    public void Lista_de_dispositivos_sobrevive_a_codificacao()
+    {
+        DeviceEntry[] devices =
+        [
+            new("", DeviceKind.Usb, Guid.NewGuid(), true, 1016, 592),
+            new("virtual-1", DeviceKind.Virtual, Guid.Empty, false, 1280, 400),
+        ];
+
+        var decoded = Assert.IsType<DeviceList>(IpcConnection.Decode(IpcConnection.Encode(new DeviceList(devices))));
+
+        Assert.Equal(devices, decoded.Devices);
+    }
+
+    [Fact]
+    public void Envelope_dentro_de_envelope_nao_vale()
+    {
+        Assert.Throws<ArgumentException>(() => IpcConnection.Encode(new ForDevice("a", new ForDevice("b", new WakeDisplay()))));
+    }
 
     [Fact]
     public void Perfil_do_usuario_sobrevive_a_codificacao()

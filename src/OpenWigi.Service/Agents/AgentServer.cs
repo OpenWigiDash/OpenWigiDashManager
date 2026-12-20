@@ -10,7 +10,7 @@ namespace OpenWigi.Service.Agents;
 /// Aceita agentes no pipe <see cref="IpcConnection.PipeName"/>. Só usuários autenticados desta
 /// máquina conectam; acesso pela rede é negado.
 /// </summary>
-public sealed class AgentServer(SessionBroker broker, TimeProvider time, ILogger<AgentServer> logger) : BackgroundService
+public sealed class AgentServer(DeviceFleet broker, TimeProvider time, ILogger<AgentServer> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
