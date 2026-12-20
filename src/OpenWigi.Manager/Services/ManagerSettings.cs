@@ -191,7 +191,9 @@ public sealed class ManagerSettings
     /// As janelas sem borda nos monitores deste PC: espelhos de uma WigiDash, monitores com perfil próprio e telas de
     /// outros PCs da rede. Cada uma abre, fecha e fica no seu lugar sozinha.
     /// </summary>
-    public IReadOnlyList<ScreenWindow> ScreenWindows => _stored.ScreenWindows ?? [];
+    // Só o espelho ficou no manager: o dispositivo virtual e a tela de outro PC agora são do OpenWigiDash Viewer, e as
+    // janelas antigas desses tipos são ignoradas (o perfil do dispositivo virtual continua na biblioteca).
+    public IReadOnlyList<ScreenWindow> ScreenWindows => (_stored.ScreenWindows ?? []).Where(w => w.Kind == ScreenWindowKind.Mirror).ToList();
 
     /// <summary>A janela com esse id, ou null.</summary>
     public ScreenWindow? ScreenWindowOf(Guid id) => ScreenWindows.FirstOrDefault(w => w.Id == id);
@@ -408,22 +410,16 @@ public enum MonitorLayer
     Bottom,
 }
 
-/// <summary>Uma janela sem borda num monitor deste PC.</summary>
-/// <param name="Id">Identidade da janela (o perfil de um monitor próprio fica preso a ela).</param>
-/// <param name="Kind">O que a janela mostra.</param>
-/// <param name="Name">Nome para mostrar em Conexões ("Monitor 5 polegadas", "PC de Casa").</param>
-/// <param name="Target">Espelho: a chave do dispositivo do serviço (vazia = a WigiDash principal). Tela de outro PC: o link de pareamento que o outro PC deu.</param>
+/// <summary>Uma janela sem borda num monitor deste PC com o espelho de uma WigiDash.</summary>
+/// <param name="Id">Identidade da janela.</param>
+/// <param name="Kind">O que a janela mostra (hoje só o espelho).</param>
+/// <param name="Name">Nome para mostrar em Conexões.</param>
+/// <param name="Target">A chave do dispositivo do serviço (vazia = a WigiDash principal).</param>
 /// <param name="Enabled">A janela está aberta.</param>
 /// <param name="Layer">Camada da janela.</param>
 /// <param name="Placement">Monitor e lugar dentro dele; null = nunca foi posta, abre no monitor principal.</param>
-/// <param name="Columns">Monitor próprio: colunas e linhas da grade; 0 x 0 = as que cabem na janela.</param>
 public sealed record ScreenWindow(Guid Id, ScreenWindowKind Kind, string Name, string? Target = null, bool Enabled = true,
-    MonitorLayer Layer = MonitorLayer.Topmost, MonitorPlacement? Placement = null, int Columns = 0, int Rows = 0,
-    bool Framed = false, bool Rounded = false)
-{
-    /// <summary>Chave do dispositivo próprio de um monitor (perfil e seletor do editor).</summary>
-    public string MonitorKey => $"monitor-{Id:N}";
-}
+    MonitorLayer Layer = MonitorLayer.Topmost, MonitorPlacement? Placement = null, bool Framed = false, bool Rounded = false);
 
 /// <summary>O que uma janela no monitor mostra.</summary>
 public enum ScreenWindowKind
@@ -431,10 +427,10 @@ public enum ScreenWindowKind
     /// <summary>A mesma tela de uma WigiDash (USB ou virtual) deste PC.</summary>
     Mirror,
 
-    /// <summary>Um dispositivo próprio deste PC, com perfil e grade do tamanho da janela.</summary>
+    /// <summary>Antigo dispositivo virtual: agora é um deck do OpenWigiDash Viewer. Fica só para ler configurações antigas.</summary>
     Monitor,
 
-    /// <summary>A tela que outro PC da rede manda (este PC é o dispositivo pareado de lá).</summary>
+    /// <summary>Antiga tela de outro PC: agora é o OpenWigiDash Viewer. Fica só para ler configurações antigas.</summary>
     Remote,
 }
 

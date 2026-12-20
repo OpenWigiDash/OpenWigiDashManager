@@ -124,7 +124,7 @@ public partial class App : System.Windows.Application
             () => Dispatcher.BeginInvoke(new Action(RestartApp));
         _services.GetRequiredService<ProfileLibrary>().Reassigned +=
             deviceId => Dispatcher.BeginInvoke(new Action(() => OnProfileReassigned(deviceId)));
-        _tray = new TrayIcon(agent, a => Dispatcher.BeginInvoke(a), ShowMainWindow, ShowPreviewWindow, ExitApp, TrayDisplays,
+        _tray = new TrayIcon(agent, a => Dispatcher.BeginInvoke(a), ShowMainWindow, ShowPreviewWindow, ExitApp,
             route => ShowMainWindow(route));
         settings.ScreenWindowsChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMonitorWindow));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -235,7 +235,7 @@ public partial class App : System.Windows.Application
         });
         services.AddSingleton(sp => new NetworkDevices(sp.GetRequiredService<AgentClient>(), sp.GetRequiredService<DashboardHost>(),
             sp.GetRequiredService<ILoggerFactory>()));
-        services.AddSingleton(sp => new ProfileLibrary(sp.GetRequiredService<AgentClient>(), sp.GetRequiredService<ManagerSettings>(),
+        services.AddSingleton(sp => new ProfileLibrary(sp.GetRequiredService<AgentClient>(),
             sp.GetRequiredService<NetworkDevices>()));
         // A loja instala na mesma pasta de onde o manager carrega os plugins.
         services.AddSingleton(sp => new PluginStore(sp.GetRequiredService<ManagerSettings>(), sp.GetRequiredService<DashboardHost>(),
@@ -407,16 +407,6 @@ public partial class App : System.Windows.Application
         }
     }
 
-    // As telas de outros PCs abertas, para a cor e o menu da bandeja. Na thread da UI.
-    private IReadOnlyList<TrayDisplay> TrayDisplays()
-    {
-        var settings = _services!.GetRequiredService<ManagerSettings>();
-        return _screens
-            .Where(s => s.Value.Source is RemoteScreenSource)
-            .Select(s => new TrayDisplay(settings.ScreenWindowOf(s.Key)?.Name ?? "Outro PC", s.Value.Source.Live, s.Value.Source.Reason))
-            .ToList();
-    }
-
     private async Task UpdateScreensAsync()
     {
         var settings = _services!.GetRequiredService<ManagerSettings>();
@@ -444,64 +434,22 @@ public partial class App : System.Windows.Application
 
     private async Task UpdateScreenAsync(ManagerSettings settings, ScreenWindow window)
     {
-        // Monitor próprio e tela de outro PC: a grade sai do tamanho da janela. Mudou o tamanho (ou o alvo), abre de novo.
-        var size = window.Placement is { } placed ? new PixelSize(placed.Width, placed.Height) : GridGeometry.WigiDash.Screen;
-        var shape = window.Kind switch
-        {
-            ScreenWindowKind.Mirror => (window.Kind, 0, 0, window.Target ?? string.Empty, 0, 0),
-            ScreenWindowKind.Monitor => (window.Kind, size.Width, size.Height, (string?)null, window.Columns, window.Rows),
-            _ => (window.Kind, size.Width, size.Height, window.Target, 0, 0),
-        };
+        // Só o espelho de uma WigiDash: trocou o alvo, abre de novo.
+        var shape = (window.Kind, 0, 0, window.Target ?? string.Empty, 0, 0);
         if (_screens.TryGetValue(window.Id, out var open) && open.Shape != shape)
         {
-            if (open.Shape.Item1 == shape.Item1 && open.Shape.Item4 == shape.Item4 && window.Kind != ScreenWindowKind.Mirror
-                && await ReplaceSourceAsync(open, window, size) is { } replaced)
-            {
-                // Só o tamanho ou a grade mudou (Ctrl + roda do mouse, Mover e ajustar): a janela fica e o painel por dentro
-                // é trocado, em vez de fechar e abrir (que piscava).
-                open = replaced with { Shape = shape };
-                _screens[window.Id] = open;
-            }
-            else
-            {
-                await CloseScreenAsync(window.Id);
-                open = null;
-            }
+            await CloseScreenAsync(window.Id);
+            open = null;
         }
 
         var editing = settings.EditingScreenWindow == window.Id;
         if (open is null)
         {
             var agent = _services!.GetRequiredService<AgentClient>();
-            var loggers = _services!.GetRequiredService<ILoggerFactory>();
-            IScreenSource source;
-            switch (window.Kind)
-            {
-                case ScreenWindowKind.Remote:
-                    // Sem link (ou link que não dá para usar): a janela fica fechada até ele aparecer em Conexões.
-                    if (RemoteScreenSource.Create(window.Target, size, loggers) is not { } remote)
-                        return;
-                    remote.Changed += () => Dispatcher.BeginInvoke(new Action(() => _tray?.Refresh()));
-                    source = remote;
-                    break;
-                case ScreenWindowKind.Monitor:
-                    var local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(), window.MonitorKey,
-                        window.Name, size, window.Columns, window.Rows, loggers);
-                    agent.RegisterLocal(local.Key, window.Name, local.Profile.Name, local.Host);
-                    source = local;
-                    break;
-                default:
-                    source = new AgentScreenSource(agent, window.Target ?? string.Empty);
-                    break;
-            }
-            // Editar widgets: o perfil que a janela mostra (no espelho, o da WigiDash; numa tela de outro PC, os widgets são de lá).
-            string? editKey = window.Kind switch
-            {
-                ScreenWindowKind.Mirror => window.Target ?? string.Empty,
-                ScreenWindowKind.Monitor => window.MonitorKey,
-                _ => null,
-            };
-            Action? editWidgets = editKey is null ? null : () =>
+            IScreenSource source = new AgentScreenSource(agent, window.Target ?? string.Empty);
+            // Editar widgets: o perfil da WigiDash espelhada.
+            var editKey = window.Target ?? string.Empty;
+            Action editWidgets = () =>
             {
                 agent.SelectEditing(editKey);
                 ShowMainWindow("/widgets");
@@ -522,15 +470,8 @@ public partial class App : System.Windows.Application
                 return;
             }
         }
-        // Renomeado em Conexões: o monitor próprio muda de nome no seletor do editor e no perfil, sem abrir de novo.
         if (open.Name != window.Name)
         {
-            if (open.Source is LocalDevice renamed)
-            {
-                ProfileLibrary.FollowDeviceRename(renamed.Key, open.Name, window.Name);
-                var profileName = OpenWigi.Host.Profiles.ProfileStore.Match(ManagerPaths.Profiles.Load(), renamed.Key)?.Name ?? window.Name;
-                _services!.GetRequiredService<AgentClient>().RegisterLocal(renamed.Key, window.Name, profileName, renamed.Host);
-            }
             open = open with { Name = window.Name };
             _screens[window.Id] = open;
         }
@@ -548,13 +489,6 @@ public partial class App : System.Windows.Application
                 RestartApp("/conexoes");
                 return;
             }
-            var screen = _screens.FirstOrDefault(s => s.Value.Source is LocalDevice local && local.Key == deviceId);
-            if (screen.Value is not null)
-            {
-                await CloseScreenAsync(screen.Key);
-                UpdateMonitorWindow();
-                return;
-            }
             if (Guid.TryParse(deviceId, out var id))
             {
                 var network = _services!.GetRequiredService<NetworkDevices>();
@@ -570,45 +504,10 @@ public partial class App : System.Windows.Application
         }
     }
 
-    // O painel novo do mesmo dispositivo, com o tamanho e a grade de agora, na janela que já está aberta. null = não deu
-    // (a janela é fechada e aberta de novo).
-    private async Task<OpenScreen?> ReplaceSourceAsync(OpenScreen open, ScreenWindow window, PixelSize size)
-    {
-        var loggers = _services!.GetRequiredService<ILoggerFactory>();
-        IScreenSource source;
-        switch (window.Kind)
-        {
-            case ScreenWindowKind.Monitor:
-                // O painel velho sai antes: os dois abririam o mesmo layout e as mesmas instâncias ao mesmo tempo.
-                await DisposeSourceAsync(open.Source);
-                var agent = _services!.GetRequiredService<AgentClient>();
-                var local = await LocalDevice.StartAsync(_services!.GetRequiredService<DashboardHost>(), window.MonitorKey,
-                    window.Name, size, window.Columns, window.Rows, loggers);
-                agent.RegisterLocal(local.Key, window.Name, local.Profile.Name, local.Host);
-                source = local;
-                break;
-            case ScreenWindowKind.Remote:
-                if (RemoteScreenSource.Create(window.Target, size, loggers) is not { } remote)
-                    return null;
-                remote.Changed += () => Dispatcher.BeginInvoke(new Action(() => _tray?.Refresh()));
-                await DisposeSourceAsync(open.Source);
-                source = remote;
-                break;
-            default:
-                return null;
-        }
-        open.Window.SetSource(source);
-        return open with { Source = source };
-    }
-
     private async Task DisposeSourceAsync(IScreenSource source)
     {
         switch (source)
         {
-            case LocalDevice local:
-                _services?.GetRequiredService<AgentClient>().UnregisterLocal(local.Key);
-                await local.DisposeAsync();
-                break;
             case IAsyncDisposable asyncDisposable:
                 await asyncDisposable.DisposeAsync();
                 break;

@@ -61,35 +61,29 @@ As coordenadas chegam relativas ao widget.
 
 ## Página Conexões
 
-Tudo o que liga este PC a outras telas fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`), em
-duas partes:
+Tudo o que este PC desenha fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`): Dispositivos USB,
+**Telas deste PC (OpenWigiDash Viewer)**, Dispositivos na rede (qualquer aparelho com navegador ou com o Viewer). Cada
+linha abre o editor no perfil do dispositivo (**Editar widgets**) e tem um lápis para renomear. Os formulários de
+adicionar só abrem no botão. No fim, recolhida, fica **Emuladores de WigiDash (para testes)**: as WigiDash simuladas
+pelo serviço (no código, `DeviceKind.Virtual`).
 
-- **Este PC projeta** (ele roda os widgets e desenha): Dispositivos USB, Dispositivos virtuais (janelas nos
-  monitores), Dispositivos na rede (qualquer aparelho com navegador). Cada linha abre o editor no perfil do dispositivo
-  (**Editar widgets**) e tem um lápis para renomear. Os formulários de adicionar só abrem no botão. No fim, recolhida,
-  fica **Emuladores de WigiDash (para testes)**: as WigiDash simuladas pelo serviço (no código, `DeviceKind.Virtual`).
-- **Este PC exibe** (outro PC desenha, este só mostra): as telas de outros PCs, cada uma numa janela.
+Mostrar a tela que outro PC desenha não é mais do manager: é do [OpenWigiDash Viewer](https://github.com/OpenWigiDash/OpenWigiDash-Viewer)
+(Windows e Android), que guarda os decks e abre cada um numa janela sem borda presa a um monitor.
 
-Os dois papéis valem ao mesmo tempo. As janelas ficam em `manager.json` como uma lista de `ScreenWindow` (id, tipo,
-nome, alvo, ligada, camada, lugar), e o `App` abre uma `MonitorWindow` para cada uma que estiver ligada.
+**Tela deste PC** (o antigo dispositivo virtual): um aparelho pareado como os da rede (`NetworkPairing` com
+`ThisPc = true`, perfil `Monitor`), que o manager entrega ao Viewer deste PC com o link em `127.0.0.1`
+(`ViewerApp.Show`: `OpenWigiDashViewer.exe --add <link> --name <nome>`; o exe vem de
+`HKCU\Software\OpenWigiDash\Viewer\ExePath`). Por ir pela porta do serviço, liga "Dispositivos na rede".
 
-## Janelas nos monitores
+## Espelho numa janela
 
-Uma `ScreenWindow` é uma janela sem borda presa a um ponto de um monitor (`src/OpenWigi.Manager/MonitorWindow.cs`).
-O que ela mostra vem do tipo (`ScreenWindowKind`):
+O "Espelhar numa janela" de uma WigiDash USB ou virtual é a única janela que o manager ainda abre num monitor
+(`ScreenWindow` do tipo `Mirror` em `manager.json`, `src/OpenWigi.Manager/MonitorWindow.cs`): a prévia que o serviço
+manda daquele dispositivo (`PreviewFrame`, em `ForDevice` para os a mais), com a proporção da WigiDash. O toque vira
+`EmulatedTouch` no aparelho. Só tem imagem enquanto este usuário está com a tela dele. Os tipos antigos `Monitor` e
+`Remote` são ignorados ao ler (o perfil do antigo dispositivo virtual fica na biblioteca, para dar a uma tela nova).
 
-- **Espelho** (`Mirror`, o "Espelhar numa janela" de uma WigiDash USB ou virtual): a prévia que o serviço manda
-  daquele dispositivo (`PreviewFrame`, em `ForDevice` para os a mais), com a proporção da WigiDash. O toque vira
-  `EmulatedTouch` no aparelho. Só tem imagem enquanto este usuário está com a tela dele.
-- **Dispositivo virtual** (`Monitor`): um dispositivo do manager (`LocalDevice`), com perfil `Monitor` preso à janela
-  (`monitor-<id>`), a tela do tamanho da janela em pixels físicos e painel próprio com os plugins do principal. O
-  toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Mudar o tamanho refaz a grade (widget que não
-  couber sai; a cópia do layout fica em `backups`). Pode haver vários monitores.
-- **Tela de outro PC** (`Remote`): este PC vira um dispositivo pareado do outro. O alvo é o link de pareamento de lá
-  (Conexões > Dispositivos na rede > Mostrar QR e link). A `RemoteScreenSource` abre o mesmo WebSocket da página do navegador, com
-  a tela do tamanho da janela; os widgets rodam no outro PC, e daqui só sai o toque. Cai e volta sozinha.
-
-Em comum:
+A janela:
 
 - **Sem roubar foco:** `WS_EX_NOACTIVATE` + `MA_NOACTIVATE`, fora da barra de tarefas e do Alt+Tab (`WS_EX_TOOLWINDOW`).
   O clique ou o toque vira toque, e o teclado continua na janela em que a pessoa estava.
@@ -100,8 +94,8 @@ Em comum:
   primeira vez).
 - **Atalhos:** Ctrl + arrastar move a janela e Ctrl + roda do mouse muda o tamanho (o lugar é gravado quando a roda
   para). O Ctrl é lido com `GetAsyncKeyState`, porque a janela nunca tem o foco do teclado.
-- **Menu do botão direito** na própria janela: mover e ajustar, mostrar borda da janela, cantos arredondados (Windows 11, pelo DWM) (moldura do Windows, como a prévia: barra de título, bordas e X, que desliga a janela), camada, editar widgets (abre o editor no perfil que a
-  janela mostra; não aparece numa tela de outro PC), abrir Conexões e fechar a janela, com ícones da fonte do Windows (Segoe Fluent Icons). O toque longo não abre o menu,
+- **Menu do botão direito** na própria janela: mover e ajustar, mostrar borda da janela, cantos arredondados (Windows 11, pelo DWM) (moldura do Windows, como a prévia: barra de título, bordas e X, que desliga a janela), camada, editar widgets (abre o editor no perfil da
+  WigiDash espelhada), abrir Conexões e fechar a janela, com ícones da fonte do Windows (Segoe Fluent Icons). O toque longo não abre o menu,
   porque ele é o long-press do painel.
 
 ## Perfis por dispositivo

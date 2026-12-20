@@ -15,7 +15,7 @@ namespace OpenWigi.Manager;
 
 /// <summary>
 /// A tela do aparelho numa janela sem borda, presa a um ponto de um monitor: um "WigiDash no monitor".
-/// Mostra o que a fonte dela der (espelho de uma WigiDash, monitor com perfil próprio ou a tela de outro PC), e o
+/// Mostra o espelho de uma WigiDash (o dispositivo virtual e a tela de outro PC agora são do OpenWigiDash Viewer), e o
 /// clique ou o toque nela vira toque, como se fosse no aparelho. Pode haver várias, uma por <see cref="ScreenWindow"/>.
 /// </summary>
 /// <remarks>
@@ -43,7 +43,7 @@ public sealed class MonitorWindow : Window
     private bool _editing;
     private MonitorLayer _layer;
 
-    /// <param name="source">O espelho de uma WigiDash (<see cref="AgentScreenSource"/>), o dispositivo próprio da janela (<see cref="LocalDevice"/>) ou a tela de outro PC.</param>
+    /// <param name="source">O espelho de uma WigiDash (<see cref="AgentScreenSource"/>).</param>
     /// <param name="id">A <see cref="ScreenWindow"/> que esta janela mostra (onde o lugar dela é gravado).</param>
     /// <param name="openRoute">Abre o manager numa página (o "Abrir Conexões" do menu).</param>
     /// <param name="editWidgets">Abre o editor no perfil do dispositivo; null quando os widgets não são deste PC (tela de outro PC).</param>

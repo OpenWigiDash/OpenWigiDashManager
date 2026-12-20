@@ -25,7 +25,9 @@ namespace OpenWigi.Manager.Services;
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
 /// <param name="Columns">Colunas da grade escolhidas em Conexões; 0 (com <paramref name="Rows"/>) = as que cabem na tela.</param>
 /// <param name="ShowWhenLocked">Com o PC bloqueado, continua mostrando o painel (sem toque) em vez da tela de bloqueio.</param>
-public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0, bool ShowWhenLocked = false);
+/// <param name="ThisPc">Tela deste próprio PC, num deck do OpenWigiDash Viewer aqui (o antigo dispositivo virtual).</param>
+public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0, bool ShowWhenLocked = false,
+    bool ThisPc = false);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -128,10 +130,15 @@ public sealed class NetworkDevices : IAsyncDisposable
     /// <summary>O link que o aparelho abre (no QR), num endereço deste PC.</summary>
     public string LinkFor(NetworkPairing pairing, string address) => $"http://{address}:{Port}/?t={Uri.EscapeDataString(pairing.Token)}";
 
-    public NetworkPairing Pair(string name)
+    /// <summary>O link para o Viewer deste mesmo PC (pelo serviço, em 127.0.0.1).</summary>
+    public string LocalLinkFor(NetworkPairing pairing) => LinkFor(pairing, "127.0.0.1");
+
+    /// <param name="thisPc">Para um deck do OpenWigiDash Viewer neste próprio PC (o link vai por 127.0.0.1).</param>
+    public NetworkPairing Pair(string name, bool thisPc = false)
     {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
-        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? "Dispositivo na rede" : name.Trim(), token);
+        var fallback = thisPc ? "Tela deste PC" : "Dispositivo na rede";
+        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? fallback : name.Trim(), token, ThisPc: thisPc);
         lock (_gate)
         {
             _pairings.Add(pairing);
