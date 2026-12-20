@@ -10,13 +10,23 @@ using OpenWigi.Sdk;
 namespace OpenWigi.Manager.Services;
 
 /// <summary>
-/// A tela de bloqueio dos aparelhos na rede (navegador e outro PC), no espírito da tela do serviço na WigiDash: relógio,
-/// data e o cadeado com "PC bloqueado". Sai em RGB565 (little-endian), do tamanho da tela do aparelho.
+/// A tela de bloqueio dos aparelhos na rede (navegador e OpenWigiDash Viewer), no espírito da tela do serviço na
+/// WigiDash: o logo do OpenWigiDash, relógio, data e o cadeado com "PC bloqueado". Sai em RGB565 (little-endian), do tamanho da tela do aparelho.
 /// </summary>
 public static class LockScreenRenderer
 {
     private static readonly Color Background = Color.FromArgb(0x0E, 0x0F, 0x13);
     private static readonly Color Dim = Color.FromArgb(0x8D, 0x90, 0x9C);
+
+    // O logo embutido para a página do navegador (openwigidash-256.png); null se faltar, e a tela sai sem ele.
+    private static readonly Lazy<Image?> Logo = new(() =>
+    {
+        using var stream = typeof(LockScreenRenderer).Assembly.GetManifestResourceStream("OpenWigi.Manager.Web.openwigidash-256.png");
+        if (stream is null)
+            return null;
+        using var image = Image.FromStream(stream);
+        return new Bitmap(image);
+    });
 
     public static byte[] Render(PixelSize size, DateTime now)
     {
@@ -40,8 +50,18 @@ public static class LockScreenRenderer
             var dateSize = g.MeasureString(date, dateFont);
             const string text = "PC bloqueado";
             var textSize = g.MeasureString(text, lockFont);
-            var total = clockSize.Height + dateSize.Height + textSize.Height * 1.8f;
+            // O logo em cima do relógio, menor numa tela baixa (deitada) para tudo caber.
+            var logo = Logo.Value;
+            var logoSize = logo is null ? 0 : Math.Min(unit / 4.5f, h * 0.22f);
+            var logoGap = logoSize * 0.15f;
+            var total = logoSize + logoGap + clockSize.Height + dateSize.Height + textSize.Height * 1.8f;
             var y = (h - total) / 2;
+            if (logo is not null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(logo, (w - logoSize) / 2, y, logoSize, logoSize);
+                y += logoSize + logoGap;
+            }
 
             using (var white = new SolidBrush(Color.White))
                 g.DrawString(time, clockFont, white, (w - clockSize.Width) / 2, y);
