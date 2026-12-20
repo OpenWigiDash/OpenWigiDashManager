@@ -119,11 +119,104 @@ public sealed class PluginStore : IDisposable
         {
             await RefreshPolicyAsync();
             await CheckUpdatesAsync();
+            await CheckNewPluginsAsync();
+            await NotifyAsync();
         }
         catch (Exception ex)
         {
             _logger.LogInformation("Checagem de atualização dos plugins falhou: {Message}", ex.Message);
         }
+    }
+
+    /// <summary>Plugins publicados na Loja depois da última vez que o usuário a abriu (e que ele não instalou).</summary>
+    public IReadOnlyList<FeedPackage> NewPlugins =>
+        _newPlugins.Where(p => _installer.Find(p.Id) is null).ToList();
+
+    private IReadOnlyList<FeedPackage> _newPlugins = [];
+
+    /// <summary>O que há para ver: plugins com atualização e plugins novos na Loja (o sino da bandeja).</summary>
+    public int PendingCount => UpdateCount + NewPlugins.Count;
+
+    /// <summary>
+    /// Achou atualização que ainda não tinha avisado ou plugin novo na Loja (checagem em segundo plano). Vem de outra
+    /// thread; o app mostra o toast.
+    /// </summary>
+    public event Action<PluginNews>? NewsFound;
+
+    /// <summary>A Loja abriu: o que era novo passa a ser conhecido (sai do sino).</summary>
+    public void MarkCatalogSeen()
+    {
+        if (_newPlugins.Count == 0)
+            return;
+        _settings.KnownPlugins = (_settings.KnownPlugins ?? []).Concat(_newPlugins.Select(p => p.Id))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _newPlugins = [];
+        Changed?.Invoke();
+    }
+
+    // O catálogo da Loja contra o que o usuário já viu. Na primeira vez só anota (não avisa do catálogo inteiro).
+    private async Task CheckNewPluginsAsync()
+    {
+        var catalog = await _feed.SearchAsync(null, take: 50, CancellationToken.None);
+        if (_settings.KnownPlugins is not { } known)
+        {
+            _settings.KnownPlugins = catalog.Select(p => p.Id).ToList();
+            return;
+        }
+        var seen = new HashSet<string>(known, StringComparer.OrdinalIgnoreCase);
+        _newPlugins = catalog.Where(p => !seen.Contains(p.Id) && p.CompatibleVersion is not null && _installer.Find(p.Id) is null).ToList();
+        Changed?.Invoke();
+    }
+
+    // Um aviso por checagem, só com o que ainda não foi avisado: a mesma versão não volta a cada dia.
+    private async Task NotifyAsync()
+    {
+        var notified = new HashSet<string>(_settings.NotifiedPluginUpdates, StringComparer.OrdinalIgnoreCase);
+        var updates = new List<PluginNewsItem>();
+        foreach (var (id, version) in _updates)
+        {
+            if (!notified.Add($"{id}@{version.Original}"))
+                continue;
+            var installed = _installer.Find(id);
+            updates.Add(new PluginNewsItem(id, DisplayName(id), version.Original,
+                installed is null ? null : PluginIconCache.Installed(installed), null, false));
+        }
+        var fresh = new List<PluginNewsItem>();
+        foreach (var package in NewPlugins)
+        {
+            if (!notified.Add($"{package.Id}@new"))
+                continue;
+            string? icon = null;
+            try
+            {
+                icon = await _icons.GetAsync(package);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException or TaskCanceledException)
+            {
+            }
+            fresh.Add(new PluginNewsItem(package.Id, string.IsNullOrWhiteSpace(package.Title) ? DisplayName(package.Id) : package.Title,
+                (package.CompatibleVersion ?? package.LatestVersion).Original, icon, package.Description, package.Official));
+        }
+        if (updates.Count == 0 && fresh.Count == 0)
+            return;
+        _settings.NotifiedPluginUpdates = notified.ToList();
+        NewsFound?.Invoke(new PluginNews(updates, fresh));
+    }
+
+    /// <summary>"OpenWigiDash.Discord" vira "Discord".</summary>
+    public static string DisplayName(string packageId) =>
+        packageId.StartsWith("OpenWigiDash.", StringComparison.OrdinalIgnoreCase) && packageId.Length > 13 ? packageId[13..] : packageId;
+
+    /// <summary>Atualiza todos os plugins com versão nova (o "Atualizar todos" do toast e da Loja).</summary>
+    public async Task<int> UpdateAllAsync()
+    {
+        var count = 0;
+        foreach (var id in _updates.Keys.ToList())
+        {
+            if (await UpdateAsync(id) is not null)
+                count++;
+        }
+        return count;
     }
 
     public Task<InstallResult> InstallAsync(string packageId, string? version = null) =>
@@ -227,3 +320,9 @@ public sealed class PluginStore : IDisposable
         _http.Dispose();
     }
 }
+
+/// <summary>Um plugin no aviso: com atualização (versão nova) ou novo na Loja.</summary>
+public sealed record PluginNewsItem(string Id, string Title, string Version, string? IconFile, string? Description, bool Official);
+
+/// <summary>O que a checagem de plugins achou para avisar.</summary>
+public sealed record PluginNews(IReadOnlyList<PluginNewsItem> Updates, IReadOnlyList<PluginNewsItem> NewPlugins);

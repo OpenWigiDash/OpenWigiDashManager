@@ -30,11 +30,12 @@ public sealed class LayoutPage
     /// <summary>Moldura dos tiles desta página (respiro, borda, cantos e cores).</summary>
     public TileFrame Frame { get; set; } = TileFrame.Default;
 
-    /// <summary>Primeira posição livre (linha a linha) que cabe o tamanho, ou null.</summary>
-    public (int Column, int Row)? FindFreeCell(WidgetSize size)
+    /// <summary>Primeira posição livre (linha a linha) que cabe o tamanho, ou null. Sem <paramref name="grid"/>, a da WigiDash.</summary>
+    public (int Column, int Row)? FindFreeCell(WidgetSize size, GridGeometry? grid = null)
     {
-        for (var row = 0; row + size.Rows <= WidgetGrid.Rows; row++)
-            for (var column = 0; column + size.Columns <= WidgetGrid.Columns; column++)
+        grid ??= GridGeometry.WigiDash;
+        for (var row = 0; row + size.Rows <= grid.Rows; row++)
+            for (var column = 0; column + size.Columns <= grid.Columns; column++)
                 if (!Widgets.Any(w => w.Overlaps(column, row, size)))
                     return (column, row);
         return null;
@@ -44,21 +45,23 @@ public sealed class LayoutPage
     /// O tamanho cabe em (<paramref name="column"/>, <paramref name="row"/>) sem sair da grade nem cobrir outro widget?
     /// <paramref name="except"/> não conta (o próprio widget que está sendo movido).
     /// </summary>
-    public bool CanPlace(int column, int row, WidgetSize size, Guid? except = null) =>
-        column >= 0 && row >= 0 && column + size.Columns <= WidgetGrid.Columns && row + size.Rows <= WidgetGrid.Rows &&
+    public bool CanPlace(int column, int row, WidgetSize size, Guid? except = null, GridGeometry? grid = null) =>
+        (grid ?? GridGeometry.WigiDash).Fits(column, row, size) &&
         !Widgets.Any(w => w.InstanceId != except && w.Overlaps(column, row, size));
 
     /// <summary>
     /// Onde pôr um widget deste tamanho: em <paramref name="preferred"/> se couber ali, senão na primeira posição livre.
     /// null = não cabe nesta página.
     /// </summary>
-    public (int Column, int Row)? FindPlace(WidgetSize size, (int Column, int Row)? preferred = null, Guid? except = null)
+    public (int Column, int Row)? FindPlace(WidgetSize size, (int Column, int Row)? preferred = null, Guid? except = null,
+        GridGeometry? grid = null)
     {
-        if (preferred is { } p && CanPlace(p.Column, p.Row, size, except))
+        grid ??= GridGeometry.WigiDash;
+        if (preferred is { } p && CanPlace(p.Column, p.Row, size, except, grid))
             return p;
-        for (var row = 0; row + size.Rows <= WidgetGrid.Rows; row++)
-            for (var column = 0; column + size.Columns <= WidgetGrid.Columns; column++)
-                if (CanPlace(column, row, size, except))
+        for (var row = 0; row + size.Rows <= grid.Rows; row++)
+            for (var column = 0; column + size.Columns <= grid.Columns; column++)
+                if (CanPlace(column, row, size, except, grid))
                     return (column, row);
         return null;
     }
@@ -78,14 +81,19 @@ public sealed class WidgetPlacement
     [JsonConverter(typeof(WidgetSizeJsonConverter))]
     public WidgetSize Size { get; set; } = WidgetSize.Small;
 
-    /// <summary>Retângulo das células na tela, em pixels, com a moldura. Calculado: não vai para o layout.json.</summary>
+    /// <summary>Retângulo das células na tela da WigiDash, em pixels, com a moldura. Calculado: não vai para o layout.json.</summary>
     [JsonIgnore]
-    public PixelRect Bounds => WidgetGrid.CellBounds(Column, Row, Size);
+    public PixelRect Bounds => BoundsIn(GridGeometry.WigiDash);
 
-    /// <summary>Cabe inteiro na grade? Layout editado à mão ou com defeito pode ter widget saindo da tela.</summary>
+    /// <summary>Cabe inteiro na grade da WigiDash? Layout editado à mão ou com defeito pode ter widget saindo da tela.</summary>
     [JsonIgnore]
-    public bool FitsGrid =>
-        Column >= 0 && Row >= 0 && Column + Size.Columns <= WidgetGrid.Columns && Row + Size.Rows <= WidgetGrid.Rows;
+    public bool FitsGrid => FitsIn(GridGeometry.WigiDash);
+
+    /// <summary>Retângulo das células, em pixels, numa grade.</summary>
+    public PixelRect BoundsIn(GridGeometry grid) => grid.CellBounds(Column, Row, Size);
+
+    /// <summary>Cabe inteiro na grade?</summary>
+    public bool FitsIn(GridGeometry grid) => grid.Fits(Column, Row, Size);
 
     public bool Overlaps(int column, int row, WidgetSize size) =>
         column < Column + Size.Columns && Column < column + size.Columns &&
@@ -122,8 +130,11 @@ internal sealed class WidgetColorJsonConverter : JsonConverter<WidgetColor>
     }
 }
 
-/// <summary>Lê e grava o layout em JSON. Gravação atômica: escreve ao lado e troca.</summary>
-public sealed class LayoutStore(string path)
+/// <summary>
+/// Lê e grava o layout em JSON. Gravação atômica: escreve ao lado e troca. <paramref name="grid"/> é a grade do
+/// dispositivo do perfil (padrão: a WigiDash): widget que sai dela não abre.
+/// </summary>
+public sealed class LayoutStore(string path, GridGeometry? grid = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -133,14 +144,19 @@ public sealed class LayoutStore(string path)
 
     public string Path { get; } = path;
 
-    public DashboardLayout Load() => File.Exists(Path) ? Parse(File.ReadAllText(Path)) : new DashboardLayout();
+    /// <summary>Grade do dispositivo deste layout.</summary>
+    public GridGeometry Grid { get; } = grid ?? GridGeometry.WigiDash;
+
+    public DashboardLayout Load() => File.Exists(Path) ? Parse(File.ReadAllText(Path), Grid) : new DashboardLayout();
 
     /// <summary>
     /// Lê um layout em JSON (o <c>layout.json</c>, uma cópia ou um arquivo exportado). Da grade 5x4 passa pela mesma
     /// conversão do <see cref="Load"/>; de versão mais nova, ou que não é layout, dá <see cref="InvalidDataException"/>.
+    /// Widget que não cabe em <paramref name="grid"/> (padrão: a WigiDash) sai.
     /// </summary>
-    public static DashboardLayout Parse(string text)
+    public static DashboardLayout Parse(string text, GridGeometry? grid = null)
     {
+        var geometry = grid ?? GridGeometry.WigiDash;
         JsonNode? root;
         try
         {
@@ -152,10 +168,10 @@ public sealed class LayoutStore(string path)
         }
         if (root is not JsonObject obj || obj["pages"] is not JsonArray)
             throw new InvalidDataException("O arquivo não é um layout do OpenWigiDash.");
-        var grid = GridOf(obj) ?? throw new InvalidDataException("O layout está com defeito: o campo \"grid\" não é um número.");
-        if (grid > DashboardLayout.CurrentGrid)
-            throw new InvalidDataException($"O layout é de uma versão mais nova do OpenWigiDash (grade {grid}).");
-        if (grid < DashboardLayout.CurrentGrid)
+        var version = GridOf(obj) ?? throw new InvalidDataException("O layout está com defeito: o campo \"grid\" não é um número.");
+        if (version > DashboardLayout.CurrentGrid)
+            throw new InvalidDataException($"O layout é de uma versão mais nova do OpenWigiDash (grade {version}).");
+        if (version < DashboardLayout.CurrentGrid)
             text = MigrateFromGrid1(text);
         DashboardLayout layout;
         try
@@ -173,7 +189,7 @@ public sealed class LayoutStore(string path)
         foreach (var page in layout.Pages)
         {
             page.Widgets ??= [];
-            page.Widgets.RemoveAll(w => w is null || !w.FitsGrid);
+            page.Widgets.RemoveAll(w => w is null || !w.FitsIn(geometry));
         }
         if (layout.Pages.Count == 0)
             layout.Pages.Add(new LayoutPage { Name = "Página 1" });
@@ -261,30 +277,63 @@ public sealed class LayoutStore(string path)
     public string BackupDirectory => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "backups");
 
     /// <summary>
-    /// Copia o layout atual para <see cref="BackupDirectory"/> como <c>layout-AAAAMMDD-HHMMSS.json</c> e guarda só as
+    /// Guarda o layout atual em <see cref="BackupDirectory"/> como <c>layout-AAAAMMDD-HHMMSS.zip</c>, no mesmo formato da
+    /// cópia manual (<see cref="LayoutArchive"/>): o <c>layout.json</c> e as configurações e arquivos dos widgets dele,
+    /// lidos de <paramref name="instancesRoot"/> (padrão: <c>instances</c> ao lado do layout). Guarda só as
     /// <paramref name="keep"/> mais novas. Para voltar a uma: Ajustes > Layout, ou <see cref="DashboardHost.RestoreLayoutAsync"/>.
-    /// Sem layout, ou igual à última cópia, não faz nada. Devolve o caminho da cópia nova, ou null.
+    /// Sem layout, ou igual à última cópia (layout e arquivos dos widgets), não faz nada. Devolve o caminho da cópia nova, ou null.
     /// </summary>
-    public string? Backup(DateTimeOffset now, int keep = 10)
+    public string? Backup(DateTimeOffset now, int keep = 10, string? instancesRoot = null)
     {
         if (!File.Exists(Path))
             return null;
-        var current = File.ReadAllBytes(Path);
+        var text = File.ReadAllText(Path);
+        var instances = instancesRoot ?? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "instances");
+        var ids = InstanceIdsOf(text);
+        var fingerprint = LayoutArchive.Fingerprint(text, ids, instances);
         Directory.CreateDirectory(BackupDirectory);
         var existing = Backups();
-        if (existing.Count > 0 && File.ReadAllBytes(existing[0]).AsSpan().SequenceEqual(current))
+        if (existing.Count > 0 && LayoutArchive.FingerprintOf(existing[0]) == fingerprint)
             return null;
 
-        var copy = System.IO.Path.Combine(BackupDirectory, $"layout-{now.LocalDateTime:yyyyMMdd-HHmmss}.json");
-        File.WriteAllBytes(copy, current);
+        var copy = System.IO.Path.Combine(BackupDirectory, $"layout-{now.LocalDateTime:yyyyMMdd-HHmmss}{LayoutArchive.Extension}");
+        LayoutArchive.Export(copy, text, ids, instances, fingerprint);
         foreach (var old in Backups().Skip(Math.Max(1, keep)))
             File.Delete(old);
         return copy;
     }
 
-    /// <summary>As cópias de <see cref="Backup"/>, da mais nova para a mais velha (o nome tem a data).</summary>
+    /// <summary>
+    /// As cópias de <see cref="Backup"/>, da mais nova para a mais velha (o nome tem a data). Vale também o
+    /// <c>layout-*.json</c> das versões antigas, que só tinham o layout.
+    /// </summary>
     public IReadOnlyList<string> Backups() => Directory.Exists(BackupDirectory)
-        ? Directory.GetFiles(BackupDirectory, "layout-*.json").OrderDescending(StringComparer.Ordinal).ToList()
+        ? Directory.GetFiles(BackupDirectory, "layout-*.*")
+            .Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || f.EndsWith(LayoutArchive.Extension, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => System.IO.Path.GetFileNameWithoutExtension(f), StringComparer.Ordinal)
+            .ToList()
         : [];
+
+    // Os ids das instâncias direto do JSON: o layout ainda não foi aberto (pode estar com defeito ou ser de outra grade),
+    // e a cópia tem de levar os widgets todos, mesmo os que não cabem na grade da WigiDash.
+    internal static IReadOnlyList<Guid> InstanceIdsOf(string text)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject root || root["pages"] is not JsonArray pages)
+                return [];
+            var ids = new List<Guid>();
+            foreach (var page in pages)
+                if (page?["widgets"] is JsonArray widgets)
+                    foreach (var widget in widgets)
+                        if (widget?["instanceId"] is JsonValue value && value.TryGetValue<string>(out var id) && Guid.TryParse(id, out var guid))
+                            ids.Add(guid);
+            return ids.Distinct().ToList();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 }
 

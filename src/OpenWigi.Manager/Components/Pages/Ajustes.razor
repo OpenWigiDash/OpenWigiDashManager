@@ -15,10 +15,10 @@
         <MudSelect T="DeviceKind" Label="Aparelho ativo" Value="Agent.Device.Kind" ValueChanged="SelectDevice"
                    Variant="Variant.Outlined" Dense="true" Disabled="@(Agent.Status is AgentStatus.NoService)" Class="mb-1">
             <MudSelectItem Value="DeviceKind.Usb">@UsbLabel</MudSelectItem>
-            <MudSelectItem Value="DeviceKind.Virtual">WigiDash virtual</MudSelectItem>
+            <MudSelectItem Value="DeviceKind.Virtual">Emulador de WigiDash</MudSelectItem>
         </MudSelect>
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
-            O virtual é para quem não tem o aparelho: a tela aparece na prévia e o mouse nela vira toque.
+            O emulador é para quem não tem o aparelho: a tela aparece na prévia e o mouse nela vira toque.
             A escolha vale para todos os usuários deste PC. Com a tela em outra sessão, só quem está com ela troca.
         </MudText>
         <MudSwitch T="bool" Value="@(Agent.ShowSessionsOnServiceScreen ?? true)" ValueChanged="SetShowSessions" Color="Color.Primary"
@@ -39,6 +39,14 @@
     </MudPaper>
 
     <MudPaper Class="pa-4" Outlined="true">
+        <MudText Typo="Typo.overline" Color="Color.Secondary">Outros dispositivos</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            WigiDash a mais, dispositivos virtuais (janelas nos monitores), aparelhos na rede, emuladores e as telas que este PC mostra de outros PCs ficam em Conexões.
+        </MudText>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="/conexoes" StartIcon="@Icons.Material.Filled.Devices">Abrir Conexões</MudButton>
+    </MudPaper>
+
+    <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Este usuário</MudText>
         <MudSwitch T="bool" Value="Settings.StartWithWindows" ValueChanged="v => Settings.StartWithWindows = v" Color="Color.Primary">
             Abrir o OpenWigiDash ao entrar no Windows (no tray)
@@ -54,7 +62,8 @@
     <MudPaper Class="pa-4" Outlined="true">
         <MudText Typo="Typo.overline" Color="Color.Secondary">Layout</MudText>
         <MudText Typo="Typo.body2" Class="mb-3">
-            Guarde uma cópia das páginas e dos widgets, com as configurações de cada um, ou volte a uma cópia guardada.
+            Guarde uma cópia das páginas e dos widgets da WigiDash principal, com as configurações de cada um, ou volte a
+            uma cópia guardada. Os perfis dos outros dispositivos se exportam na página <MudLink Href="/perfis">Perfis</MudLink>.
         </MudText>
         <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
             <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="ExportLayout" Disabled="_busy"
@@ -65,8 +74,9 @@
 
         <MudText Typo="Typo.body2" Class="mt-4 mb-1">Cópias automáticas</MudText>
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
-            O manager guarda uma cópia do layout ao abrir e antes de cada restauração (as 10 mais novas). Elas têm só as
-            páginas e as posições: widgets tirados depois da cópia voltam com as configurações padrão.
+            O manager guarda uma cópia ao abrir e antes de cada restauração (as 10 mais novas), no mesmo .zip da cópia
+            exportada: páginas, widgets e as configurações de cada um. As cópias de versões antigas, só com as páginas e
+            as posições, continuam na lista.
         </MudText>
         @if (_backups.Count == 0)
         {
@@ -251,6 +261,7 @@
     protected override void OnInitialized()
     {
         Agent.Changed += OnAgentChanged;
+        Settings.Changed += OnAgentChanged;
         Updates.Changed += OnAgentChanged;
         LoadBackups();
     }
@@ -258,6 +269,7 @@
     public void Dispose()
     {
         Agent.Changed -= OnAgentChanged;
+        Settings.Changed -= OnAgentChanged;
         Updates.Changed -= OnAgentChanged;
     }
 

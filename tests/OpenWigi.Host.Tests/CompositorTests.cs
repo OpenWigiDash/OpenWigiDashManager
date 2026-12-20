@@ -49,6 +49,32 @@ public class CompositorTests
     }
 
     [Fact]
+    public async Task Tela_de_outro_tamanho_usa_a_propria_linha_e_altura()
+    {
+        var sink = new RecordingSink();
+        var screen = new PixelSize(1280, 400);
+        var compositor = new Compositor(sink, screen);
+        Assert.Equal(2560, compositor.Stride);
+
+        // Perto do canto de baixo à direita: fora da tela da WigiDash na largura, dentro desta.
+        compositor.Draw(new PixelRect(1200, 380, 10, 10), WidgetFrame.Solid(new PixelSize(10, 10), 255, 0, 0));
+        await compositor.FlushAsync(CancellationToken.None);
+        var write = Assert.Single(sink.Writes);
+        Assert.Equal(380 * 2560, write.Offset);
+        Assert.Equal(10 * 2560, write.Length);
+
+        // Desenho que passa da borda de baixo é cortado na altura desta tela.
+        sink.Writes.Clear();
+        compositor.Draw(new PixelRect(0, 395, 10, 10), WidgetFrame.Solid(new PixelSize(10, 10), 255, 0, 0));
+        await compositor.FlushAsync(CancellationToken.None);
+        Assert.Equal((395 * 2560, 5 * 2560), (sink.Writes[0].Offset, sink.Writes[0].Length));
+
+        sink.Writes.Clear();
+        await compositor.ShowPageAsync([], Transition.None, CancellationToken.None);
+        Assert.Equal(screen.Width * screen.Height * 2, sink.Writes[0].Length);
+    }
+
+    [Fact]
     public async Task Faixas_longe_uma_da_outra_vao_em_envios_separados()
     {
         var sink = new RecordingSink();
@@ -231,6 +257,77 @@ public class CompositorTests
 
     private static ushort Pixel(byte[] screen, int x, int y) =>
         BinaryPrimitives.ReadUInt16LittleEndian(screen.AsSpan(y * Compositor.RowBytes + x * 2));
+
+    [Fact]
+    public async Task Tile_pressionado_encolhe_escurece_e_volta_igual()
+    {
+        var sink = new RecordingSink();
+        var compositor = new Compositor(sink);
+        var cell = new PixelRect(100, 100, 100, 80);
+        var shape = new TileShape(cell, TileFrame.Framed);
+        var frame = WidgetFrame.Solid(TileFrame.Framed.ContentSize(new PixelSize(cell.Width, cell.Height)), 255, 255, 255);
+        await compositor.ShowPageAsync(TileFrame.Framed.Background, [(shape, frame)], Transition.None, CancellationToken.None);
+        var normal = sink.LastFullPage!;
+        var page = compositor.FrontPage;
+
+        compositor.Press(shape, frame);
+        await compositor.FlushAsync(CancellationToken.None);
+        var pressed = sink.Merged(page);
+
+        // Centro: branco escurecido. Beirada da célula, que antes era borda: agora é fundo da página.
+        var center = Pixel(pressed, cell.X + cell.Width / 2, cell.Y + cell.Height / 2);
+        Assert.True(Red(center) < 31 && Red(center) > 20, $"centro {center:X4}");
+        var edge = (cell.X + TileFrame.Framed.Spacing + 1, cell.Y + cell.Height / 2);
+        Assert.Equal(TileFrame.Framed.Background.ToRgb565(), Pixel(pressed, edge.Item1, edge.Item2));
+        Assert.NotEqual(Pixel(normal, edge.Item1, edge.Item2), Pixel(pressed, edge.Item1, edge.Item2));
+
+        compositor.Unpress(frame);
+        await compositor.FlushAsync(CancellationToken.None);
+        Assert.Equal(normal, sink.Merged(page));
+        Assert.Null(compositor.Pressed);
+    }
+
+    [Fact]
+    public async Task Quadro_novo_com_o_dedo_em_cima_continua_afundado()
+    {
+        var sink = new RecordingSink();
+        var compositor = new Compositor(sink);
+        var cell = new PixelRect(100, 100, 100, 80);
+        var shape = new TileShape(cell, TileFrame.Framed);
+        var size = TileFrame.Framed.ContentSize(new PixelSize(cell.Width, cell.Height));
+        await compositor.ShowPageAsync(TileFrame.Framed.Background, [(shape, WidgetFrame.Solid(size, 255, 255, 255))], Transition.None, CancellationToken.None);
+
+        compositor.Press(shape, WidgetFrame.Solid(size, 255, 255, 255));
+        compositor.Draw(shape, WidgetFrame.Solid(size, 0, 0, 255));
+        await compositor.FlushAsync(CancellationToken.None);
+        var pressed = sink.Merged(compositor.FrontPage);
+
+        Assert.Equal(TileFrame.Framed.Background.ToRgb565(), Pixel(pressed, cell.X + TileFrame.Framed.Spacing + 1, cell.Y + cell.Height / 2));
+        var center = Pixel(pressed, cell.X + cell.Width / 2, cell.Y + cell.Height / 2);
+        Assert.True((center & 0x1F) is > 20 and < 31 && (center >> 5) == 0, $"centro {center:X4}");
+    }
+
+    [Fact]
+    public async Task Pagina_nova_entra_sem_tile_afundado()
+    {
+        var compositor = new Compositor(new RecordingSink());
+        var shape = new TileShape(new PixelRect(100, 100, 100, 80), TileFrame.Framed);
+        compositor.Press(shape, null);
+        Assert.NotNull(compositor.Pressed);
+
+        await compositor.ShowPageAsync(TileFrame.Framed.Background, [(shape, null)], Transition.None, CancellationToken.None);
+        Assert.Null(compositor.Pressed);
+    }
+
+    [Fact]
+    public void Tela_cheia_nao_afunda()
+    {
+        var compositor = new Compositor(new RecordingSink());
+        compositor.Press(new TileShape(PixelRect.FromSize(Compositor.WigiDashScreen)), null);
+        Assert.Null(compositor.Pressed);
+    }
+
+    private static int Red(ushort pixel) => pixel >> 11;
 
     private sealed class RecordingSink : IDisplaySink
     {

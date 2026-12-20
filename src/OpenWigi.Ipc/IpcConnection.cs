@@ -13,7 +13,7 @@ namespace OpenWigi.Ipc;
 public sealed class IpcConnection(Stream stream) : IAsyncDisposable
 {
     public const string PipeName = "OpenWigiDash.v1";
-    public const ushort ProtocolVersion = 5;
+    public const ushort ProtocolVersion = 7;
     private const int MaxMessageBytes = 4 * 1024 * 1024;
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -32,6 +32,10 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
         UserProfile = 10,
         // Vai nos dois sentidos.
         ServiceScreenSettings = 11,
+        SetExtraVirtualDevices = 12,
+        // Vai nos dois sentidos.
+        ForDevice = 13,
+        NetworkEndpoint = 14,
         Welcome = 64,
         Ownership = 65,
         DeviceStatus = 66,
@@ -39,6 +43,8 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
         PreviewFrame = 68,
         BrightnessReport = 69,
         TurnOffMonitors = 70,
+        DeviceList = 71,
+        NetworkGatewayStatus = 72,
         Error = 127,
     }
 
@@ -176,6 +182,45 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
             case TurnOffMonitors:
                 w.Write((byte)Kind.TurnOffMonitors);
                 break;
+            case ForDevice m:
+                if (m.Message is ForDevice)
+                    throw new ArgumentException("Envelope dentro de envelope.", nameof(message));
+                w.Write((byte)Kind.ForDevice);
+                w.Write(m.Device);
+                var inner = Encode(m.Message);
+                w.Write(inner.Length);
+                w.Write(inner);
+                break;
+            case DeviceList m:
+                w.Write((byte)Kind.DeviceList);
+                w.Write(m.Devices.Count);
+                foreach (var d in m.Devices)
+                {
+                    w.Write(d.Key);
+                    w.Write((byte)d.Kind);
+                    w.Write(d.HardwareId.ToByteArray());
+                    w.Write(d.Connected);
+                    w.Write(d.Width);
+                    w.Write(d.Height);
+                }
+                break;
+            case SetExtraVirtualDevices m:
+                w.Write((byte)Kind.SetExtraVirtualDevices);
+                w.Write(m.Count);
+                break;
+            case NetworkEndpoint m:
+                w.Write((byte)Kind.NetworkEndpoint);
+                w.Write(m.Port);
+                w.Write(m.TokenHashes.Count);
+                foreach (var hash in m.TokenHashes)
+                    w.Write(hash);
+                break;
+            case NetworkGatewayStatus m:
+                w.Write((byte)Kind.NetworkGatewayStatus);
+                w.Write(m.Listening);
+                w.Write(m.Port);
+                w.Write(m.Error ?? string.Empty);
+                break;
             case IpcError m:
                 w.Write((byte)Kind.Error);
                 w.Write(m.Message);
@@ -212,9 +257,50 @@ public sealed class IpcConnection(Stream stream) : IAsyncDisposable
                 TimeSpan.FromMilliseconds(r.ReadInt32()), r.ReadDouble())),
             Kind.BrightnessReport => new BrightnessReport(r.ReadInt32()),
             Kind.TurnOffMonitors => new TurnOffMonitors(),
+            Kind.ForDevice => ReadForDevice(r),
+            Kind.DeviceList => ReadDeviceList(r),
+            Kind.SetExtraVirtualDevices => new SetExtraVirtualDevices(r.ReadInt32()),
+            Kind.NetworkEndpoint => ReadNetworkEndpoint(r),
+            Kind.NetworkGatewayStatus => new NetworkGatewayStatus(r.ReadBoolean(), r.ReadInt32(), r.ReadString() is { Length: > 0 } e ? e : null),
             Kind.Error => new IpcError(r.ReadString()),
             _ => throw new InvalidDataException($"Tipo de mensagem IPC desconhecido: {(byte)kind}."),
         };
+    }
+
+    private static ForDevice ReadForDevice(BinaryReader r)
+    {
+        var device = r.ReadString();
+        var length = r.ReadInt32();
+        if (length <= 0 || length > MaxMessageBytes)
+            throw new InvalidDataException($"Envelope com tamanho inválido: {length}.");
+        var inner = Decode(r.ReadBytes(length));
+        return inner is ForDevice
+            ? throw new InvalidDataException("Envelope dentro de envelope.")
+            : new ForDevice(device, inner);
+    }
+
+    private static NetworkEndpoint ReadNetworkEndpoint(BinaryReader r)
+    {
+        var port = r.ReadInt32();
+        var count = r.ReadInt32();
+        if (count is < 0 or > 1024)
+            throw new InvalidDataException($"Lista de links com tamanho inválido: {count}.");
+        var hashes = new List<string>(count);
+        for (var i = 0; i < count; i++)
+            hashes.Add(r.ReadString());
+        return new NetworkEndpoint(port, hashes);
+    }
+
+    private static DeviceList ReadDeviceList(BinaryReader r)
+    {
+        var count = r.ReadInt32();
+        if (count is < 0 or > 64)
+            throw new InvalidDataException($"Lista de dispositivos com tamanho inválido: {count}.");
+        var devices = new List<DeviceEntry>(count);
+        for (var i = 0; i < count; i++)
+            devices.Add(new DeviceEntry(r.ReadString(), (DeviceKind)r.ReadByte(), new Guid(r.ReadBytes(16)), r.ReadBoolean(),
+                r.ReadInt32(), r.ReadInt32()));
+        return new DeviceList(devices);
     }
 
     private static void WriteStatus(BinaryWriter w, DeviceStatus status)

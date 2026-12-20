@@ -102,3 +102,44 @@ public sealed record PreviewFrame(int Page, byte[] Pixels) : IpcMessage;
 public sealed record TurnOffMonitors : IpcMessage;
 
 public sealed record IpcError(string Message) : IpcMessage;
+
+// Vários dispositivos
+
+/// <summary>
+/// Mensagem de ou para um dispositivo além do principal, nos dois sentidos. Sem envelope, a mensagem é do dispositivo
+/// principal (o "Aparelho ativo", USB ou virtual), como antes de existirem vários. <paramref name="Device"/> é a
+/// <see cref="DeviceEntry.Key"/> da <see cref="DeviceList"/>. Envelope dentro de envelope não vale.
+/// </summary>
+public sealed record ForDevice(string Device, IpcMessage Message) : IpcMessage;
+
+/// <summary>
+/// Um dispositivo do serviço. <paramref name="Key"/> endereça o <see cref="ForDevice"/> (vazia = o principal);
+/// <paramref name="HardwareId"/> é o id do aparelho (o que o perfil guarda), vazio enquanto ele não conectou.
+/// </summary>
+public sealed record DeviceEntry(string Key, DeviceKind Kind, Guid HardwareId, bool Connected, int Width, int Height);
+
+/// <summary>Os dispositivos do serviço, o principal primeiro. Vai ao agente ao conectar e quando a lista muda.</summary>
+public sealed record DeviceList(IReadOnlyList<DeviceEntry> Devices) : IpcMessage;
+
+/// <summary>
+/// Quantas WigiDash virtuais a mais, além do principal (0 a <see cref="Max"/>), para testar vários dispositivos sem
+/// os aparelhos. Vale para a máquina e fica gravado; aceito do dono da tela ou, sem dono, de qualquer um.
+/// </summary>
+public sealed record SetExtraVirtualDevices(int Count) : IpcMessage
+{
+    public const int Max = 4;
+}
+
+// Aparelhos na rede
+
+/// <summary>
+/// Agente -> serviço: o servidor dos aparelhos na rede deste usuário (navegador e outro PC) está em
+/// <c>127.0.0.1:<paramref name="Port"/></c>, e estes são os links dele (SHA-256 do código, em hexadecimal). O serviço
+/// atende a porta da rede para todos os usuários e repassa cada conexão ao manager dono do link. Port 0 = parou.
+/// </summary>
+public sealed record NetworkEndpoint(int Port, IReadOnlyList<string> TokenHashes) : IpcMessage;
+
+/// <summary>
+/// Serviço -> agente: a porta da rede que o serviço atende (a que vai no link e no QR), ou o motivo de não atender.
+/// </summary>
+public sealed record NetworkGatewayStatus(bool Listening, int Port, string? Error) : IpcMessage;

@@ -30,6 +30,15 @@ public sealed record DashboardOptions
     /// para o aparelho e a prévia mostrarem o mesmo que o Canvas em vez de um buraco. null = fica o buraco.
     /// </summary>
     public Func<ProblemTileRequest, WidgetFrame?>? ProblemTile { get; init; }
+
+    /// <summary>Grade e tamanho da tela do dispositivo. Padrão: a WigiDash (10x8 em 1016x592).</summary>
+    public GridGeometry Grid { get; init; } = GridGeometry.WigiDash;
+
+    /// <summary>
+    /// Plugins já carregados e divididos com outros painéis (um por dispositivo). null = este painel carrega os seus de
+    /// <see cref="PluginsDirectory"/> e os descarrega no fim; com valor, <see cref="PluginsDirectory"/> não é lido.
+    /// </summary>
+    public SharedPlugins? SharedPlugins { get; init; }
 }
 
 /// <summary>
@@ -54,6 +63,9 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     private Task? _flushLoop;
     private WidgetRuntime? _fullscreen;
     private WidgetRuntime? _pressTarget;
+    private WidgetRuntime? _shownPress;   // tile que está afundado na tela
+    private long _shownPressAt;
+    private int _pressVersion;            // muda a cada afundar/soltar: um soltar atrasado vê se ainda vale
     private WidgetRuntime? _lastTap;
     private WidgetRuntime? _previousTap;
     private bool _active;
@@ -64,11 +76,26 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<DashboardHost>();
         _time = time ?? TimeProvider.System;
-        _compositor = new Compositor(sink);
-        _catalog = new PluginCatalog(loggerFactory);
-        _store = new LayoutStore(Path.Combine(options.DataDirectory, "layout.json"));
+        _compositor = new Compositor(sink, options.Grid.Screen);
+        _catalog = options.SharedPlugins?.Catalog ?? new PluginCatalog(loggerFactory);
+        _store = new LayoutStore(Path.Combine(options.DataDirectory, "layout.json"), options.Grid);
         _known = new KnownWidgets(Path.Combine(options.DataDirectory, "known-widgets.json"));
     }
+
+    /// <summary>Grade da tela onde este painel desenha.</summary>
+    public GridGeometry Grid => _options.Grid;
+
+    /// <summary>As opções com que o painel foi criado (base para os painéis de outros dispositivos).</summary>
+    public DashboardOptions Options => _options;
+
+    private SharedPlugins? _sharedOut;
+
+    /// <summary>
+    /// Os plugins deste painel, para outro painel (de outro dispositivo) usar os mesmos em
+    /// <see cref="DashboardOptions.SharedPlugins"/>. Os outros painéis devem ser descartados antes deste.
+    /// </summary>
+    public SharedPlugins Plugins => _options.SharedPlugins
+        ?? (_sharedOut ??= SharedPlugins.Of(_catalog, _loggerFactory, _time, _options.Theme));
 
     public IReadOnlyList<LoadedWidget> AvailableWidgets => _catalog.Widgets;
     public IReadOnlyList<PluginLoadError> PluginErrors => _catalog.Errors;
@@ -132,12 +159,15 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
 
     private int _currentPage;
 
-    /// <summary>Cópia do layout antes de abrir, para voltar a ele se for sobrescrito. Falhar aqui não impede de abrir.</summary>
+    /// <summary>
+    /// Cópia automática antes de abrir e antes de restaurar: o mesmo .zip da cópia manual (layout e dados dos widgets),
+    /// para voltar a ele se for sobrescrito. Falhar aqui não impede de abrir.
+    /// </summary>
     private void BackupLayout()
     {
         try
         {
-            if (_store.Backup(_time.GetLocalNow()) is { } copy)
+            if (_store.Backup(_time.GetLocalNow(), instancesRoot: InstancesDirectory) is { } copy)
                 _logger.LogInformation("Cópia do layout em {Path}", copy);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -181,7 +211,7 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     public async Task RestoreLayoutAsync(string path, CancellationToken cancellationToken = default)
     {
         // Lê antes de mexer em qualquer coisa: arquivo ruim não derruba o layout atual.
-        var restored = LayoutArchive.Read(path);
+        var restored = LayoutArchive.Read(path, Grid);
 
         await _state.WaitAsync(cancellationToken);
         try
@@ -231,10 +261,13 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     /// <summary>Carrega plugins e layout, cria as instâncias. Ainda não desenha: isso vem com <see cref="ActivateAsync"/>.</summary>
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        string[] roots = _options.BundledPluginsDirectory is { } bundled
-            ? [_options.PluginsDirectory, bundled]
-            : [_options.PluginsDirectory];
-        await _catalog.LoadAllAsync(roots, this, cancellationToken);
+        if (_options.SharedPlugins is null)
+        {
+            string[] roots = _options.BundledPluginsDirectory is { } bundled
+                ? [_options.PluginsDirectory, bundled]
+                : [_options.PluginsDirectory];
+            await _catalog.LoadAllAsync(roots, this, cancellationToken);
+        }
         _known.Load();
         _known.Remember(_catalog.Widgets);
         BackupLayout();
@@ -285,6 +318,7 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
         {
             _active = active;
             _pressTarget = null;
+            EndPressNow();
             if (active)
             {
                 await WakePageAsync(CurrentPage, cancellationToken);
@@ -346,6 +380,17 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
                 TouchKind.PressEnded => Take(ref _pressTarget),
                 _ => HitTest(gesture.X, gesture.Y),
             };
+
+            if (kind == TouchKind.PressStarted && target is not null)
+                ShowPress(target);
+            else if (kind == TouchKind.PressEnded)
+                EndPressSoon();
+            // Toque rápido demais para a leitura pegar o dedo encostado: só vem o Tap. Pisca o afundado.
+            else if (kind == TouchKind.Tap && gesture.Duration == TimeSpan.Zero && target is not null && _shownPress is null)
+            {
+                ShowPress(target);
+                EndPressSoon();
+            }
 
             if (kind == TouchKind.Tap)
                 (_previousTap, _lastTap) = (_lastTap, target);
@@ -486,9 +531,9 @@ public event Action? LayoutChanged;
         {
             var target = _layout.Pages[page];
             (int Column, int Row)? cell = at is { } p
-                ? p.Column >= 0 && p.Row >= 0 && p.Column + chosen.Columns <= WidgetGrid.Columns && p.Row + chosen.Rows <= WidgetGrid.Rows
+                ? Grid.Fits(p.Column, p.Row, chosen)
                   && !target.Widgets.Any(w => w.Overlaps(p.Column, p.Row, chosen)) ? p : null
-                : target.FindFreeCell(chosen);
+                : target.FindFreeCell(chosen, Grid);
             if (cell is not { } free)
                 return null;
             var placement = new WidgetPlacement
@@ -549,7 +594,7 @@ public event Action? LayoutChanged;
             if (page < 0)
                 return false;
             var placement = _layout.Pages[page].Widgets.First(w => w.InstanceId == instanceId);
-            if (column < 0 || row < 0 || column + placement.Size.Columns > WidgetGrid.Columns || row + placement.Size.Rows > WidgetGrid.Rows)
+            if (!Grid.Fits(column, row, placement.Size))
                 return false;
             if (_layout.Pages[page].Widgets.Any(w => w != placement && w.Overlaps(column, row, placement.Size)))
                 return false;
@@ -609,7 +654,7 @@ public event Action? LayoutChanged;
                 _catalog.Find(source.WidgetId) is not { } widget)
                 return null;
             var target = _layout.Pages[page];
-            if (!target.CanPlace(at.Column, at.Row, source.Size))
+            if (!target.CanPlace(at.Column, at.Row, source.Size, grid: Grid))
                 return null;
 
             var placement = new WidgetPlacement
@@ -669,7 +714,7 @@ public event Action? LayoutChanged;
                 return false;
             var placement = _layout.Pages[from].Widgets.First(w => w.InstanceId == instanceId);
             var target = _layout.Pages[page];
-            if (!target.CanPlace(at.Column, at.Row, placement.Size, except: instanceId))
+            if (!target.CanPlace(at.Column, at.Row, placement.Size, except: instanceId, grid: Grid))
                 return false;
 
             _layout.Pages[from].Widgets.Remove(placement);
@@ -727,7 +772,7 @@ public event Action? LayoutChanged;
                 return true;
             if (_catalog.Find(placement.WidgetId) is not { } widget || !widget.Manifest.SupportedSizes.Contains(size))
                 return false;
-            if (placement.Column + size.Columns > WidgetGrid.Columns || placement.Row + size.Rows > WidgetGrid.Rows)
+            if (!Grid.Fits(placement.Column, placement.Row, size))
                 return false;
             if (_layout.Pages[page].Widgets.Any(w => w != placement && w.Overlaps(placement.Column, placement.Row, size)))
                 return false;
@@ -972,7 +1017,8 @@ public event Action? LayoutChanged;
         foreach (var runtime in _runtimes.Values)
             await runtime.DisposeAsync();
         _runtimes.Clear();
-        await _catalog.DisposeAsync();
+        if (_options.SharedPlugins is null)
+            await _catalog.DisposeAsync();
     }
 
     // --- IWidgetContextOwner
@@ -1086,11 +1132,77 @@ public event Action? LayoutChanged;
     // Lugar do widget na tela: as células com a moldura da página, ou a tela inteira sem moldura.
     private TileShape ShapeOf(WidgetRuntime runtime) =>
         runtime.Context.IsFullscreen
-            ? new TileShape(PixelRect.FromSize(WidgetGrid.Screen))
-            : new TileShape(runtime.Placement.Bounds, FrameOfPage(PageOf(runtime)));
+            ? new TileShape(PixelRect.FromSize(Grid.Screen))
+            : new TileShape(runtime.Placement.BoundsIn(Grid), FrameOfPage(PageOf(runtime)));
 
     private TileFrame FrameOfPage(int page) =>
         page >= 0 && page < _layout.Pages.Count ? _layout.Pages[page].Frame : TileFrame.Default;
+
+    /// <summary>Tempo mínimo que o tile fica afundado, para um toque rápido aparecer em toda tela.</summary>
+    /// <summary>Tile afundado agora na tela, se algum (para os testes).</summary>
+    internal TileShape? PressedTile => _compositor.Pressed;
+
+    internal static readonly TimeSpan MinPressVisible = TimeSpan.FromMilliseconds(120);
+
+    // Afunda o tile do toque (feedback visual). O compositor desenha, então vale para todo dispositivo.
+    private void ShowPress(WidgetRuntime target)
+    {
+        EndPressNow();
+        if (!_active || _fullscreen is not null || target.Context.IsAsleep || !IsVisible(target))
+            return;
+        _compositor.Press(ShapeOf(target), target.LastFrame);
+        _shownPress = target;
+        _shownPressAt = _time.GetTimestamp();
+        _pressVersion++;
+    }
+
+    private void EndPressNow()
+    {
+        if (_shownPress is not { } shown)
+            return;
+        _shownPress = null;
+        _pressVersion++;
+        // Com o último quadro do widget: se ele mudou com o toque, já volta mudado.
+        _compositor.Unpress(shown.LastFrame);
+    }
+
+    // Solta o tile, mas só depois de MinPressVisible desde que afundou.
+    private void EndPressSoon()
+    {
+        if (_shownPress is null)
+            return;
+        var remaining = MinPressVisible - _time.GetElapsedTime(_shownPressAt);
+        if (remaining <= TimeSpan.Zero)
+        {
+            EndPressNow();
+            return;
+        }
+        var version = _pressVersion;
+        var stopping = _stopping.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(remaining, _time, stopping);
+                await _state.WaitAsync(stopping);
+                try
+                {
+                    if (version == _pressVersion)
+                        EndPressNow();
+                }
+                finally
+                {
+                    _state.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }, CancellationToken.None);
+    }
 
     /// <summary>Folga do toque: até onde, fora das células, um toque ainda conta para o widget (metade do espaço da grade).</summary>
     internal const int TouchSlop = 2;
@@ -1107,7 +1219,7 @@ public event Action? LayoutChanged;
         var bestDistance = int.MaxValue;
         foreach (var placement in _layout.Pages[CurrentPage].Widgets)
         {
-            var cell = Reach(placement.Bounds);
+            var cell = Reach(placement.BoundsIn(Grid));
             var dx = Math.Max(0, Math.Max(cell.X - x, x - (cell.Right - 1)));
             var dy = Math.Max(0, Math.Max(cell.Y - y, y - (cell.Bottom - 1)));
             if (dx > TouchSlop || dy > TouchSlop)
@@ -1121,13 +1233,13 @@ public event Action? LayoutChanged;
 
     // Célula de um widget para o toque: na borda da grade ela vai até a beira da tela, para a folga
     // das bordas não virar um lugar morto.
-    private static PixelRect Reach(PixelRect cell)
+    private PixelRect Reach(PixelRect cell)
     {
-        var area = WidgetGrid.Area;
+        var area = Grid.Area;
         var left = cell.X <= area.X ? 0 : cell.X;
         var top = cell.Y <= area.Y ? 0 : cell.Y;
-        var right = cell.Right >= area.Right ? WidgetGrid.Screen.Width : cell.Right;
-        var bottom = cell.Bottom >= area.Bottom ? WidgetGrid.Screen.Height : cell.Bottom;
+        var right = cell.Right >= area.Right ? Grid.Screen.Width : cell.Right;
+        var bottom = cell.Bottom >= area.Bottom ? Grid.Screen.Height : cell.Bottom;
         return new PixelRect(left, top, right - left, bottom - top);
     }
 
@@ -1136,7 +1248,8 @@ public event Action? LayoutChanged;
     private async Task SyncGeometryAsync(WidgetRuntime runtime, CancellationToken cancellationToken)
     {
         var frame = FrameOfPage(PageOf(runtime));
-        var size = frame.ContentSize(new PixelSize(runtime.Placement.Bounds.Width, runtime.Placement.Bounds.Height));
+        var bounds = runtime.Placement.BoundsIn(Grid);
+        var size = frame.ContentSize(new PixelSize(bounds.Width, bounds.Height));
         runtime.Context.Frame = frame;
         if (runtime.Context.ContentSize == size)
             return;
@@ -1203,9 +1316,9 @@ public event Action? LayoutChanged;
         var frame = FrameOfPage(page);
         foreach (var placement in _layout.Pages[page].Widgets)
         {
-            if (!placement.FitsGrid || ProblemOf(placement.InstanceId) is not { } problem)
+            if (!placement.FitsIn(Grid) || ProblemOf(placement.InstanceId) is not { } problem)
                 continue;
-            var shape = new TileShape(placement.Bounds, frame);
+            var shape = new TileShape(placement.BoundsIn(Grid), frame);
             var content = shape.Content;
             if (content.Width < 1 || content.Height < 1)
                 continue;
@@ -1255,7 +1368,7 @@ public event Action? LayoutChanged;
         {
             var size = widget.Manifest.SupportedSizes[0];
             var resized = new WidgetPlacement { Column = placement.Column, Row = placement.Row, Size = size };
-            if (!resized.FitsGrid)
+            if (!resized.FitsIn(Grid))
             {
                 _logger.LogWarning("{Name} não cabe em {Column},{Row} no tamanho {Size}; a posição fica vazia",
                     widget.Manifest.Name, placement.Column, placement.Row, size);
@@ -1268,10 +1381,11 @@ public event Action? LayoutChanged;
         var storage = new InstanceStorage(InstancesDirectory, placement.InstanceId);
         var context = new WidgetContext(placement.InstanceId, placement.Size,
             new WidgetHostInfo(widget.PluginDirectory, _loggerFactory, _time, _options.Theme),
-            storage, new LoggingActions(logger), logger, this);
+            storage, new LoggingActions(logger), logger, this) { ScreenSize = Grid.Screen };
         var page = _layout.Pages.FindIndex(p => p.Widgets.Contains(placement));
         context.Frame = FrameOfPage(page);
-        context.ContentSize = context.Frame.ContentSize(new PixelSize(placement.Bounds.Width, placement.Bounds.Height));
+        var bounds = placement.BoundsIn(Grid);
+        context.ContentSize = context.Frame.ContentSize(new PixelSize(bounds.Width, bounds.Height));
         var runtime = new WidgetRuntime(widget, placement, context, logger) { FrameChanged = id => FrameChanged?.Invoke(id) };
         if (await runtime.CreateAsync(cancellationToken))
             _runtimes[placement.InstanceId] = runtime;
@@ -1284,7 +1398,7 @@ public event Action? LayoutChanged;
         foreach (var widget in _catalog.Widgets)
         {
             var size = widget.Manifest.SupportedSizes[0];
-            if (page.FindFreeCell(size) is not { } cell)
+            if (page.FindFreeCell(size, Grid) is not { } cell)
                 break;
             page.Widgets.Add(new WidgetPlacement { WidgetId = widget.Manifest.Id, Column = cell.Column, Row = cell.Row, Size = size });
         }
