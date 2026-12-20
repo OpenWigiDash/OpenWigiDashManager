@@ -76,6 +76,7 @@ public sealed class AgentClient : IAsyncDisposable
     {
         lock (_locals)
             _locals[key] = new LocalView(name, profileName, host);
+        RestoreEditing(key);
         Changed?.Invoke();
     }
 
@@ -83,9 +84,28 @@ public sealed class AgentClient : IAsyncDisposable
     {
         lock (_locals)
             _locals.Remove(key);
-        if (EditingKey == key)
-            EditingKey = string.Empty;
+        LoseEditing(key);
         Changed?.Invoke();
+    }
+
+    // O dispositivo que o editor mostrava sumiu por um instante (o celular girou e o Viewer reconectou com outro
+    // tamanho, o cabo USB saiu): o editor volta ao principal, mas lembra dele e o escolhe de novo quando ele voltar.
+    private string? _lostEditingKey;
+
+    private void LoseEditing(string key)
+    {
+        if (EditingKey != key || key.Length == 0)
+            return;
+        EditingKey = string.Empty;
+        _lostEditingKey = key;
+    }
+
+    private void RestoreEditing(string key)
+    {
+        if (_lostEditingKey != key || EditingKey.Length != 0)
+            return;
+        EditingKey = key;
+        _lostEditingKey = null;
     }
 
     public void Attach(DashboardHost dashboard) => Primary = dashboard;
@@ -97,6 +117,7 @@ public sealed class AgentClient : IAsyncDisposable
     public void SelectEditing(string key)
     {
         EditingKey = _extras.ContainsKey(key) || LocalOf(key) is not null ? key : string.Empty;
+        _lostEditingKey = null;
         Changed?.Invoke();
     }
 
@@ -451,7 +472,7 @@ public sealed class AgentClient : IAsyncDisposable
             foreach (var key in _extraState.Keys.Where(k => !Devices.Any(d => d.Key == k)).ToList())
                 _extraState.Remove(key);
             if (!_extras.ContainsKey(EditingKey) && LocalOf(EditingKey) is null)
-                EditingKey = string.Empty;
+                LoseEditing(EditingKey);
 
             foreach (var entry in wanted.Values.Where(e => !_extras.ContainsKey(e.Key)))
             {
@@ -459,6 +480,7 @@ public sealed class AgentClient : IAsyncDisposable
                 {
                     var extra = await CreateExtraAsync(entry, cancellationToken);
                     _extras[entry.Key] = extra;
+                    RestoreEditing(entry.Key);
                     // A imagem dele, para espelhar numa janela (o serviço só manda com a tela com este usuário).
                     if (_connection is { } connection)
                         await connection.SendAsync(new ForDevice(entry.Key, new SubscribePreview(true)), cancellationToken);
