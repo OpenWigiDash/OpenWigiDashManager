@@ -6,7 +6,7 @@ namespace OpenWigi.Manager.Components.Store;
 
 /// <summary>Um plugin na Loja: o que o feed diz dele (se a busca trouxe) e o que está instalado (se está).</summary>
 public sealed record StoreItem(string Id, FeedPackage? Package, InstalledPlugin? Installed, PackageVersion? Update,
-    PluginTrust Trust = PluginTrust.Community, string? BlockReason = null)
+    PluginTrust Trust = PluginTrust.Community, string? BlockReason = null, LocalCopy? LocalCopyInfo = null)
 {
     public string Title => Package?.Title ?? Installed?.PackageId ?? Installed?.Folder ?? Id;
 
@@ -18,6 +18,13 @@ public sealed record StoreItem(string Id, FeedPackage? Package, InstalledPlugin?
 
     /// <summary>Copiado à mão para a pasta de widgets: a loja não atualiza.</summary>
     public bool Manual => Installed is { PackageId: null };
+
+    /// <summary>
+    /// Cópia à mão (build local, deploy.ps1) de um pacote que está na Loja: a checagem reconheceu, ou a pasta/DLL tem o id
+    /// do pacote do card. Dá para trocar pela versão da Loja.
+    /// </summary>
+    public bool IsLocalCopy => Installed is { PackageId: null, PendingUpdate: false, PendingRemoval: false } installed
+        && (LocalCopyInfo is not null || (Package is not null && installed.IsLocalCopyOf(Package.Id)));
 
     /// <summary>Está no feed mas nenhuma versão serve para este manager.</summary>
     public bool Incompatible => Package is { CompatibleVersion: null };

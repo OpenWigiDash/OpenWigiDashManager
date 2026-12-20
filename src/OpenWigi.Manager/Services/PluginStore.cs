@@ -34,6 +34,9 @@ public sealed class PluginStore : IDisposable
     private readonly SemaphoreSlim _busy = new(1, 1);
     private readonly Timer _timer;
     private Dictionary<string, PackageVersion> _updates = new(StringComparer.OrdinalIgnoreCase);
+    // Cópias à mão (build local, deploy.ps1) reconhecidas como pacotes da Loja, pela pasta.
+    private Dictionary<string, LocalCopy> _localCopies = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _localUpdates = new(StringComparer.OrdinalIgnoreCase);
 
     public PluginStore(ManagerSettings settings, DashboardHost dashboard, string widgetsDirectory, ILoggerFactory loggerFactory)
     {
@@ -65,6 +68,20 @@ public sealed class PluginStore : IDisposable
 
     public PackageVersion? UpdateFor(string packageId) => _updates.GetValueOrDefault(packageId);
 
+    /// <summary>Versão nova na Loja para o plugin instalado (pelo pacote dele ou, se é cópia à mão, pelo pacote de que é cópia).</summary>
+    public PackageVersion? UpdateFor(InstalledPlugin plugin) => StoreIdOf(plugin) is { } id ? UpdateFor(id) : null;
+
+    /// <summary>A checagem achou o pacote da Loja de que esta pasta copiada à mão é cópia; null se não achou (ou não checou).</summary>
+    public LocalCopy? LocalCopyOf(InstalledPlugin plugin) =>
+        plugin.PackageId is null && !plugin.PendingRemoval && !plugin.PendingUpdate ? _localCopies.GetValueOrDefault(plugin.Folder) : null;
+
+    /// <summary>Id do pacote na Loja: o que instalou ou, para a cópia à mão reconhecida, o de que é cópia.</summary>
+    public string? StoreIdOf(InstalledPlugin plugin) => plugin.PackageId ?? LocalCopyOf(plugin)?.PackageId;
+
+    /// <summary>Cópias à mão de pacotes da Loja (para a faixa da Loja e de Widgets).</summary>
+    public IReadOnlyList<LocalCopy> LocalCopies =>
+        Installed.Select(LocalCopyOf).OfType<LocalCopy>().ToList();
+
     public IReadOnlyList<InstalledPlugin> Installed => _installer.List();
 
     public InstalledPlugin? FindInstalled(string packageId) => _installer.Find(packageId);
@@ -75,8 +92,11 @@ public sealed class PluginStore : IDisposable
     /// <summary>Compara os instalados com o feed. Sem rede, a exceção sobe para a tela mostrar.</summary>
     public async Task CheckUpdatesAsync(CancellationToken cancellationToken = default)
     {
-        var updates = await _installer.CheckUpdatesAsync(cancellationToken);
-        _updates = updates.ToDictionary(u => u.Plugin.PackageId!, u => u.Version, StringComparer.OrdinalIgnoreCase);
+        var check = await _installer.CheckAsync(cancellationToken);
+        _updates = check.Updates.GroupBy(u => u.PackageId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Version, StringComparer.OrdinalIgnoreCase);
+        _localUpdates = check.Updates.Where(u => u.LocalCopy).Select(u => u.PackageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _localCopies = check.LocalCopies.ToDictionary(c => c.Plugin.Folder, StringComparer.OrdinalIgnoreCase);
         _settings.LastPluginUpdateCheck = DateTimeOffset.UtcNow;
         Changed?.Invoke();
     }
@@ -178,8 +198,10 @@ public sealed class PluginStore : IDisposable
             if (!notified.Add($"{id}@{version.Original}"))
                 continue;
             var installed = _installer.Find(id);
+            var local = _localUpdates.Contains(id) && installed is { PackageId: null };
             updates.Add(new PluginNewsItem(id, DisplayName(id), version.Original,
-                installed is null ? null : PluginIconCache.Installed(installed), null, false));
+                installed is null ? null : PluginIconCache.Installed(installed), null, false,
+                local ? installed!.LocalVersion?.Original ?? "" : null));
         }
         var fresh = new List<PluginNewsItem>();
         foreach (var package in NewPlugins)
@@ -235,8 +257,10 @@ public sealed class PluginStore : IDisposable
         {
             var result = await action();
             RestartNeeded = true;
-            // A versão nova já é a instalada; a checagem é refeita na próxima vez.
-            _updates = _updates.Where(u => _installer.Find(u.Key) is { Version: { } v } && u.Value > v)
+            // A versão nova já é a instalada; a checagem é refeita na próxima vez. Cópia à mão trocada (ou com a troca
+            // esperando o manager reabrir) deixa de contar como cópia.
+            _updates = _updates.Where(u => _installer.Find(u.Key) is { } p && (p is { PackageId: null, PendingUpdate: false, PendingRemoval: false }
+                    ? _localUpdates.Contains(u.Key) : p.Version is { } v && u.Value > v))
                 .ToDictionary(u => u.Key, u => u.Value, StringComparer.OrdinalIgnoreCase);
             return result;
         }
@@ -321,8 +345,15 @@ public sealed class PluginStore : IDisposable
     }
 }
 
-/// <summary>Um plugin no aviso: com atualização (versão nova) ou novo na Loja.</summary>
-public sealed record PluginNewsItem(string Id, string Title, string Version, string? IconFile, string? Description, bool Official);
+/// <summary>
+/// Um plugin no aviso: com atualização (versão nova) ou novo na Loja. <see cref="LocalVersion"/> não nulo: o instalado é
+/// uma cópia à mão (vazio quando a DLL não diz a versão) e atualizar troca pela versão da Loja.
+/// </summary>
+public sealed record PluginNewsItem(string Id, string Title, string Version, string? IconFile, string? Description, bool Official,
+    string? LocalVersion = null)
+{
+    public bool LocalCopy => LocalVersion is not null;
+}
 
 /// <summary>O que a checagem de plugins achou para avisar.</summary>
 public sealed record PluginNews(IReadOnlyList<PluginNewsItem> Updates, IReadOnlyList<PluginNewsItem> NewPlugins);
