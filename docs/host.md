@@ -75,9 +75,20 @@ Ajustes > Janela no monitor mostra a tela do aparelho numa janela sem borda, pre
 
 O plano é a janela virar um dispositivo próprio, com a grade que couber nela: ver a fase multidispositivo.
 
+### O que a janela mostra
+
+Em Ajustes > Janela no monitor > **O que a janela mostra** (`MonitorMode`):
+
+- **A mesma tela da WigiDash** (`Mirror`): o espelho de sempre, com a proporção da WigiDash.
+- **Um dispositivo próprio** (`OwnDevice`): ver abaixo.
+- **A tela de outro PC da rede** (`Remote`): este PC vira um dispositivo pareado do outro. Cole o link de
+  pareamento de lá (Dispositivos > Mostrar QR). A `RemoteScreenSource` abre o mesmo WebSocket da página do
+  navegador, com a tela do tamanho da janela; os widgets rodam no outro PC, e daqui só sai o toque. Cai e volta
+  sozinha.
+
 ### Janela como dispositivo próprio
 
-Com **Usar a janela como um dispositivo próprio** (Ajustes), a janela deixa de espelhar a WigiDash e vira um
+No modo **Um dispositivo próprio**, a janela deixa de espelhar a WigiDash e vira um
 dispositivo do manager (`LocalDevice`): perfil `Monitor` com a tela do tamanho da janela em pixels físicos, painel
 próprio com os plugins do principal, e o toque passa pelo mesmo reconhecedor de gestos da WigiDash virtual. Nesse
 modo a janela não guarda a proporção da WigiDash. Mudar o tamanho dela refaz a grade (widget que não couber sai; a

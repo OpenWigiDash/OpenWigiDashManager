@@ -47,14 +47,21 @@
             Uma janela sem borda, presa a um ponto de um monitor, com a mesma tela do aparelho. O clique ou o toque nela
             vira toque no painel, sem tirar o foco da janela em que você está. Se o monitor for desligado, ela some e volta com ele.
         </MudText>
-        <MudSwitch T="bool" Value="Monitor.OwnDevice" ValueChanged="SetMonitorOwnDevice" Color="Color.Primary" Disabled="@(!Monitor.Enabled)">
-            Usar a janela como um dispositivo próprio
-        </MudSwitch>
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
-            Em vez de repetir a WigiDash, a janela ganha páginas e widgets só dela, numa grade do tamanho da janela
-            (edite em Dispositivos ou no seletor do editor). A janela pode ter qualquer formato, como uma faixa larga num
-            monitor pequeno. Mudar o tamanho refaz a grade: widget que não couber sai da página (fica a cópia do layout).
+        <MudSelect T="MonitorMode" Label="O que a janela mostra" Value="Monitor.Mode" ValueChanged="SetMonitorMode"
+                   Variant="Variant.Outlined" Dense="true" Disabled="@(!Monitor.Enabled)" Class="mb-1">
+            <MudSelectItem Value="MonitorMode.Mirror">A mesma tela da WigiDash</MudSelectItem>
+            <MudSelectItem Value="MonitorMode.OwnDevice">Um dispositivo próprio, com widgets só dela</MudSelectItem>
+            <MudSelectItem Value="MonitorMode.Remote">A tela de outro PC da rede</MudSelectItem>
+        </MudSelect>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+            @MonitorModeHelp
         </MudText>
+        @if (Monitor.Mode == MonitorMode.Remote)
+        {
+            <MudTextField T="string" Label="Link de pareamento do outro PC" Value="Monitor.RemoteLink" ValueChanged="SetRemoteLink"
+                          Placeholder="http://192.168.0.10:47800/?t=..." Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Disabled="@(!Monitor.Enabled)" Immediate="false" Class="mb-4" />
+        }
         <MudSelect T="MonitorLayer" Label="Camada" Value="Monitor.Layer" ValueChanged="SetMonitorLayer"
                    Variant="Variant.Outlined" Dense="true" Disabled="@(!Monitor.Enabled)" Class="mb-2">
             <MudSelectItem Value="MonitorLayer.Topmost">Sempre por cima das outras janelas</MudSelectItem>
@@ -194,7 +201,19 @@
 
     private void SetMonitorLayer(MonitorLayer layer) => Settings.MonitorWindow = Monitor with { Layer = layer };
 
-    private void SetMonitorOwnDevice(bool own) => Settings.MonitorWindow = Monitor with { OwnDevice = own };
+    private void SetMonitorMode(MonitorMode mode) => Settings.MonitorWindow = Monitor with { Mode = mode };
+
+    private void SetRemoteLink(string? link) => Settings.MonitorWindow = Monitor with { RemoteLink = string.IsNullOrWhiteSpace(link) ? null : link.Trim() };
+
+    private string MonitorModeHelp => Monitor.Mode switch
+    {
+        MonitorMode.OwnDevice => "A janela ganha páginas e widgets só dela, numa grade do tamanho da janela (edite em Dispositivos ou no " +
+            "seletor do editor). Ela pode ter qualquer formato, como uma faixa larga num monitor pequeno. Mudar o tamanho refaz " +
+            "a grade: widget que não couber sai da página (fica a cópia do layout).",
+        MonitorMode.Remote => "Este PC vira um dispositivo do outro: lá, em Dispositivos, ligue os aparelhos na rede, pareie este PC e " +
+            "copie o link aqui. A grade sai do tamanho desta janela e os widgets rodam lá.",
+        _ => "A janela repete a tela da WigiDash principal.",
+    };
 
     private bool _checking;
     private string? _checkError;

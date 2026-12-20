@@ -287,8 +287,8 @@ public sealed class MonitorWindow : Window
                 break;
             }
             case WmSizing:
-                // O espelho guarda a proporção da WigiDash; o dispositivo próprio fica com a forma que a pessoa der.
-                if (_source is not LocalDevice)
+                // O espelho guarda a proporção da WigiDash; nos outros modos a janela fica com a forma que a pessoa der.
+                if (_source is AgentScreenSource)
                     KeepRatio(wParam, lParam);
                 handled = true;
                 return new IntPtr(1);
