@@ -172,6 +172,49 @@ public sealed class HostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Dedo_encostado_afunda_o_tile_ate_soltar()
+    {
+        var host = await StartAsync();
+        await host.ActivateAsync(true);
+        var counter = host.Layout.AllPlacements.Single(p => p.WidgetId == Counter).Bounds;
+
+        await host.HandleGestureAsync(new GestureEvent(GestureKind.PressStarted, counter.X + 5, counter.Y + 5, TimeSpan.Zero));
+        Assert.Equal(counter, host.PressedTile?.Cell);
+
+        await Task.Delay(DashboardHost.MinPressVisible + TimeSpan.FromMilliseconds(30));
+        await host.HandleGestureAsync(new GestureEvent(GestureKind.PressEnded, counter.X + 5, counter.Y + 5, TimeSpan.FromMilliseconds(200)));
+        Assert.Null(host.PressedTile);
+    }
+
+    [Fact]
+    public async Task Toque_rapido_fica_afundado_um_instante_antes_de_voltar()
+    {
+        var host = await StartAsync();
+        await host.ActivateAsync(true);
+        var counter = host.Layout.AllPlacements.Single(p => p.WidgetId == Counter).Bounds;
+
+        // Só o Tap (o dedo saiu antes da leitura ver o contato): o tile pisca afundado.
+        await host.HandleGestureAsync(new GestureEvent(GestureKind.Tap, counter.X + 5, counter.Y + 5, TimeSpan.Zero));
+        Assert.Equal(counter, host.PressedTile?.Cell);
+
+        for (var i = 0; i < 50 && host.PressedTile is not null; i++)
+            await Task.Delay(20);
+        Assert.Null(host.PressedTile);
+    }
+
+    [Fact]
+    public async Task Toque_fora_de_widget_nao_afunda_nada()
+    {
+        var host = await StartAsync();
+        await host.ActivateAsync(true);
+        var empty = Enumerable.Range(0, 1016).SelectMany(x => new[] { (x, 590) })
+            .First(p => !host.Layout.AllPlacements.Any(w => w.Bounds.X - 4 <= p.x && p.x < w.Bounds.Right + 4 && w.Bounds.Bottom + 4 > p.Item2));
+
+        await host.HandleGestureAsync(new GestureEvent(GestureKind.PressStarted, empty.x, empty.Item2, TimeSpan.Zero));
+        Assert.Null(host.PressedTile);
+    }
+
+    [Fact]
     public async Task Long_press_vai_para_o_widget_onde_o_dedo_encostou()
     {
         var host = await StartAsync();

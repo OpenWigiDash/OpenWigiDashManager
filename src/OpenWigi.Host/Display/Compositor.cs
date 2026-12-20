@@ -82,6 +82,25 @@ public sealed class Compositor(IDisplaySink sink, PixelSize screenSize)
     // frente (que está saindo) e são refeitos na nova quando ela entra, senão se perdem até o próximo quadro.
     private List<Func<Surface, PixelRect>>? _lateDraws;
 
+    // Tile com o dedo em cima: desenhado encolhido e escurecido até soltar. Só um por vez (um dedo).
+    private TileShape? _pressed;
+
+    /// <summary>Quanto o tile pressionado encolhe (lado novo / lado normal), centrado na célula.</summary>
+    public const float PressScale = 0.94f;
+
+    /// <summary>Quanto sobra da cor do tile pressionado (o resto vira preto).</summary>
+    public const float PressShade = 0.8f;
+
+    /// <summary>Tile que está pressionado agora, se algum (para os testes).</summary>
+    internal TileShape? Pressed
+    {
+        get
+        {
+            lock (_gate)
+                return _pressed;
+        }
+    }
+
     /// <summary>Fundo da página que está na tela: o que <see cref="Clear"/> pinta.</summary>
     public WidgetColor Background { get; set; } = new(0, 0, 0);
 
@@ -103,6 +122,18 @@ public sealed class Compositor(IDisplaySink sink, PixelSize screenSize)
     {
         lock (_gate)
         {
+            if (_pressed is { } pressed && pressed.Cell == shape.Cell)
+            {
+                // O widget redesenhou com o dedo ainda em cima (um botão que muda ao toque): continua afundado.
+                PaintPressed(_buffers[_front], shape, frame);
+                MarkDirty(shape.Cell.Y, shape.Cell.Bottom);
+                _lateDraws?.Add(screen =>
+                {
+                    PaintPressed(screen, shape, frame);
+                    return shape.Cell;
+                });
+                return;
+            }
             var changed = DrawOn(_buffers[_front], shape, frame);
             MarkDirty(changed.Y, changed.Bottom);
             _lateDraws?.Add(screen => DrawOn(screen, shape, frame));
@@ -122,11 +153,125 @@ public sealed class Compositor(IDisplaySink sink, PixelSize screenSize)
     /// <summary>Copia o quadro para um retângulo sem moldura.</summary>
     public void Draw(PixelRect bounds, WidgetFrame frame) => Draw(new TileShape(bounds), frame);
 
+    /// <summary>
+    /// Mostra o tile afundado (encolhido e escurecido) enquanto o dedo está nele. Sem moldura (tela cheia)
+    /// não há efeito: o widget ocupa a tela toda.
+    /// </summary>
+    public void Press(TileShape shape, WidgetFrame? frame)
+    {
+        if (shape.Frame is null)
+            return;
+        lock (_gate)
+        {
+            if (_pressed is { } old && old.Cell != shape.Cell)
+                return; // outro tile já está afundado: o primeiro toque vale até soltar
+            _pressed = shape;
+            PaintPressed(_buffers[_front], shape, frame);
+            MarkDirty(shape.Cell.Y, shape.Cell.Bottom);
+            _lateDraws?.Add(screen =>
+            {
+                PaintPressed(screen, shape, frame);
+                return shape.Cell;
+            });
+        }
+    }
+
+    /// <summary>Dedo saiu: redesenha o tile pressionado no tamanho normal com <paramref name="frame"/>.</summary>
+    public void Unpress(WidgetFrame? frame)
+    {
+        lock (_gate)
+        {
+            if (_pressed is not { } shape)
+                return;
+            _pressed = null;
+            PaintNormal(_buffers[_front], shape, frame);
+            MarkDirty(shape.Cell.Y, shape.Cell.Bottom);
+            _lateDraws?.Add(screen =>
+            {
+                PaintNormal(screen, shape, frame);
+                return shape.Cell;
+            });
+        }
+    }
+
+    private static void PaintNormal(Surface screen, TileShape shape, WidgetFrame? frame)
+    {
+        Fill(screen, shape.Cell, shape.Frame?.Background ?? default);
+        PaintTile(screen, shape, frame);
+    }
+
+    // Monta o tile normal (escurecido) numa superfície do tamanho da célula e copia reduzido para o meio
+    // da célula, com o fundo da página em volta.
+    private static void PaintPressed(Surface screen, TileShape shape, WidgetFrame? frame)
+    {
+        var cell = shape.Cell;
+        if (cell.Width <= 0 || cell.Height <= 0)
+            return;
+        var background = shape.Frame?.Background ?? default;
+        var local = Surface.Create(new PixelSize(cell.Width, cell.Height));
+        Fill(local, PixelRect.FromSize(new PixelSize(cell.Width, cell.Height)), background);
+        PaintTile(local, shape with { Cell = new PixelRect(0, 0, cell.Width, cell.Height) }, frame, PressShade);
+
+        Fill(screen, cell, background);
+        var width = Math.Max(1, (int)MathF.Round(cell.Width * PressScale));
+        var height = Math.Max(1, (int)MathF.Round(cell.Height * PressScale));
+        var target = new PixelRect(cell.X + (cell.Width - width) / 2, cell.Y + (cell.Height - height) / 2, width, height);
+        Downscale(local, screen, target);
+    }
+
+    // Reduz a superfície inteira para dentro de target (bilinear: a redução é pequena, não precisa de mais).
+    private static void Downscale(Surface source, Surface screen, PixelRect target)
+    {
+        var sx = (float)source.Width / target.Width;
+        var sy = (float)source.Height / target.Height;
+        for (var y = 0; y < target.Height; y++)
+        {
+            var screenY = target.Y + y;
+            if (screenY < 0 || screenY >= screen.Height)
+                continue;
+            var fy = Math.Clamp((y + 0.5f) * sy - 0.5f, 0, source.Height - 1);
+            var y0 = (int)fy;
+            var y1 = Math.Min(y0 + 1, source.Height - 1);
+            var wy = fy - y0;
+            for (var x = 0; x < target.Width; x++)
+            {
+                var screenX = target.X + x;
+                if (screenX < 0 || screenX >= screen.Width)
+                    continue;
+                var fx = Math.Clamp((x + 0.5f) * sx - 0.5f, 0, source.Width - 1);
+                var x0 = (int)fx;
+                var x1 = Math.Min(x0 + 1, source.Width - 1);
+                var wx = fx - x0;
+                var top = Mix(PixelAt(source, x0, y0), PixelAt(source, x1, y0), 1 - wx);
+                var bottom = Mix(PixelAt(source, x0, y1), PixelAt(source, x1, y1), 1 - wx);
+                BinaryPrimitives.WriteUInt16LittleEndian(screen.Pixels.AsSpan(screenY * screen.Stride + screenX * 2, 2), Mix(top, bottom, 1 - wy));
+            }
+        }
+    }
+
+    private static ushort PixelAt(Surface surface, int x, int y) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(surface.Pixels.AsSpan(y * surface.Stride + x * 2, 2));
+
+    private static void Darken(Surface screen, PixelRect bounds, float shade)
+    {
+        for (var y = Math.Max(0, bounds.Y); y < Math.Min(screen.Height, bounds.Bottom); y++)
+            for (var x = Math.Max(0, bounds.X); x < Math.Min(screen.Width, bounds.Right); x++)
+            {
+                var span = screen.Pixels.AsSpan(y * screen.Stride + x * 2, 2);
+                BinaryPrimitives.WriteUInt16LittleEndian(span, Mix(BinaryPrimitives.ReadUInt16LittleEndian(span), 0, shade));
+            }
+    }
+
+    private static WidgetColor Shade(WidgetColor color, float shade) =>
+        new((byte)MathF.Round(color.R * shade), (byte)MathF.Round(color.G * shade), (byte)MathF.Round(color.B * shade));
+
     /// <summary>Pinta o fundo numa área (widget removido, espaço vazio).</summary>
     public void Clear(PixelRect bounds)
     {
         lock (_gate)
         {
+            if (_pressed is { } pressed && Overlaps(pressed.Cell, bounds))
+                _pressed = null; // o widget saiu dali: não há mais o que soltar
             Fill(_buffers[_front], bounds, Background);
             MarkDirty(bounds.Y, bounds.Bottom);
             _lateDraws?.Add(screen =>
@@ -176,6 +321,7 @@ public sealed class Compositor(IDisplaySink sink, PixelSize screenSize)
             foreach (var (shape, frame) in widgets)
                 PaintTile(back, shape, frame);
             _lateDraws = [];
+            _pressed = null; // página nova entra sem nada afundado
         }
 
         try
@@ -242,21 +388,29 @@ public sealed class Compositor(IDisplaySink sink, PixelSize screenSize)
 
     // Fundo já pintado: borda (com o canto de fora suavizado contra o fundo), conteúdo, e o canto do
     // conteúdo suavizado contra a borda.
-    private static void PaintTile(Surface screen, TileShape shape, WidgetFrame? frame)
+    // shade < 1 escurece borda e conteúdo (tile pressionado), sem escurecer o fundo da página nos cantos.
+    private static void PaintTile(Surface screen, TileShape shape, WidgetFrame? frame, float shade = 1f)
     {
         var content = shape.Content;
+        var hasBorder = shape.Frame is { Border: > 0 };
         if (shape.Frame is { } tileFrame)
         {
             var tile = shape.Tile;
-            if (tileFrame.Border > 0)
-                Fill(screen, tile, tileFrame.BorderColor);
+            if (hasBorder)
+                Fill(screen, tile, Shade(tileFrame.BorderColor, shade));
             RoundCorners(screen, tile, shape.OuterRadius, tileFrame.Background, tile);
         }
         if (frame is null)
             return;
         Blit(screen, content, frame, PixelRect.FromSize(frame.Size));
-        RoundCorners(screen, content, shape.InnerRadius, shape.InnerOutside, content);
+        if (shade < 1f)
+            Darken(screen, content, shade);
+        var innerOutside = hasBorder ? Shade(shape.InnerOutside, shade) : shape.InnerOutside;
+        RoundCorners(screen, content, shape.InnerRadius, innerOutside, content);
     }
+
+    private static bool Overlaps(PixelRect a, PixelRect b) =>
+        a.X < b.Right && b.X < a.Right && a.Y < b.Bottom && b.Y < a.Bottom;
 
     /// <summary>
     /// Corta os cantos de <paramref name="rect"/> num arco de raio <paramref name="radius"/>, misturando a

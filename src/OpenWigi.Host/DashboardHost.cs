@@ -63,6 +63,9 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
     private Task? _flushLoop;
     private WidgetRuntime? _fullscreen;
     private WidgetRuntime? _pressTarget;
+    private WidgetRuntime? _shownPress;   // tile que está afundado na tela
+    private long _shownPressAt;
+    private int _pressVersion;            // muda a cada afundar/soltar: um soltar atrasado vê se ainda vale
     private WidgetRuntime? _lastTap;
     private WidgetRuntime? _previousTap;
     private bool _active;
@@ -312,6 +315,7 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
         {
             _active = active;
             _pressTarget = null;
+            EndPressNow();
             if (active)
             {
                 await WakePageAsync(CurrentPage, cancellationToken);
@@ -373,6 +377,17 @@ public sealed class DashboardHost : IAsyncDisposable, IWidgetContextOwner, IWidg
                 TouchKind.PressEnded => Take(ref _pressTarget),
                 _ => HitTest(gesture.X, gesture.Y),
             };
+
+            if (kind == TouchKind.PressStarted && target is not null)
+                ShowPress(target);
+            else if (kind == TouchKind.PressEnded)
+                EndPressSoon();
+            // Toque rápido demais para a leitura pegar o dedo encostado: só vem o Tap. Pisca o afundado.
+            else if (kind == TouchKind.Tap && gesture.Duration == TimeSpan.Zero && target is not null && _shownPress is null)
+            {
+                ShowPress(target);
+                EndPressSoon();
+            }
 
             if (kind == TouchKind.Tap)
                 (_previousTap, _lastTap) = (_lastTap, target);
@@ -1119,6 +1134,72 @@ public event Action? LayoutChanged;
 
     private TileFrame FrameOfPage(int page) =>
         page >= 0 && page < _layout.Pages.Count ? _layout.Pages[page].Frame : TileFrame.Default;
+
+    /// <summary>Tempo mínimo que o tile fica afundado, para um toque rápido aparecer em toda tela.</summary>
+    /// <summary>Tile afundado agora na tela, se algum (para os testes).</summary>
+    internal TileShape? PressedTile => _compositor.Pressed;
+
+    internal static readonly TimeSpan MinPressVisible = TimeSpan.FromMilliseconds(120);
+
+    // Afunda o tile do toque (feedback visual). O compositor desenha, então vale para todo dispositivo.
+    private void ShowPress(WidgetRuntime target)
+    {
+        EndPressNow();
+        if (!_active || _fullscreen is not null || target.Context.IsAsleep || !IsVisible(target))
+            return;
+        _compositor.Press(ShapeOf(target), target.LastFrame);
+        _shownPress = target;
+        _shownPressAt = _time.GetTimestamp();
+        _pressVersion++;
+    }
+
+    private void EndPressNow()
+    {
+        if (_shownPress is not { } shown)
+            return;
+        _shownPress = null;
+        _pressVersion++;
+        // Com o último quadro do widget: se ele mudou com o toque, já volta mudado.
+        _compositor.Unpress(shown.LastFrame);
+    }
+
+    // Solta o tile, mas só depois de MinPressVisible desde que afundou.
+    private void EndPressSoon()
+    {
+        if (_shownPress is null)
+            return;
+        var remaining = MinPressVisible - _time.GetElapsedTime(_shownPressAt);
+        if (remaining <= TimeSpan.Zero)
+        {
+            EndPressNow();
+            return;
+        }
+        var version = _pressVersion;
+        var stopping = _stopping.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(remaining, _time, stopping);
+                await _state.WaitAsync(stopping);
+                try
+                {
+                    if (version == _pressVersion)
+                        EndPressNow();
+                }
+                finally
+                {
+                    _state.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }, CancellationToken.None);
+    }
 
     /// <summary>Folga do toque: até onde, fora das células, um toque ainda conta para o widget (metade do espaço da grade).</summary>
     internal const int TouchSlop = 2;
