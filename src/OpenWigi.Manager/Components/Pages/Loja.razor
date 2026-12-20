@@ -30,6 +30,21 @@
         </MudAlert>
     }
 
+    @foreach (var copy in Store.LocalCopies.Where(c => c.Outdated))
+    {
+        var c = copy;
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+            <div class="d-flex align-center flex-wrap gap-3">
+                <span>
+                    <b>@StoreItemTitle(c)</b> está como cópia local na pasta <b>@c.Plugin.Folder</b>@(c.Plugin.LocalVersion is { } v ? $" (versão {v})" : ""),
+                    fora da Loja, e por isso não recebe atualização. A Loja tem a @c.Latest.
+                </span>
+                <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small" Disabled="_busy.Contains(c.PackageId)"
+                           OnClick="() => Replace(Item(c.PackageId, null, c.Plugin))">Trocar pela versão da Loja</MudButton>
+            </div>
+        </MudAlert>
+    }
+
     @if (Store.RestartNeeded)
     {
         <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
@@ -100,6 +115,12 @@
                             {
                                 <MudText Typo="Typo.caption" Color="Color.Warning">@i.Requirement</MudText>
                             }
+                            @if (i.IsLocalCopy)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block">
+                                    Cópia local, fora da Loja: não recebe atualização.@(i.Update is { } newer ? $" A Loja tem a {newer}." : "")
+                                </MudText>
+                            }
                         </div>
                     </MudCardContent>
                     <MudCardActions Class="pt-0">
@@ -112,6 +133,11 @@
                         @if (_busy.Contains(i.Id))
                         {
                             <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" Class="mr-2" />
+                        }
+                        else if (i.IsLocalCopy)
+                        {
+                            <MudButton Size="Size.Small" Variant="@(i.Update is null ? Variant.Outlined : Variant.Filled)" Color="Color.Primary"
+                                       OnClick="() => Replace(i)">Trocar pela versão da Loja</MudButton>
                         }
                         else if (i.Update is { } update)
                         {
@@ -182,22 +208,32 @@
     {
         Filter.Todos => _results.Select(p => Item(p.Id, p, InstalledOf(p.Id))).ToList(),
         Filter.Verificados => _results.Where(p => Store.TrustOf(p) != PluginTrust.Community).Select(p => Item(p.Id, p, InstalledOf(p.Id))).ToList(),
-        Filter.Instalados => _installed.Select(p => Item(p.PackageId ?? p.Folder, null, p)).ToList(),
-        _ => _installed.Where(p => p.PackageId is { } id && Store.UpdateFor(id) is not null).Select(p => Item(p.PackageId!, null, p)).ToList(),
+        Filter.Instalados => _installed.Select(p => Item(IdOf(p), null, p)).ToList(),
+        _ => _installed.Where(p => Store.UpdateFor(p) is not null).Select(p => Item(IdOf(p), null, p)).ToList(),
     };
+
+    // Id do pacote na Loja (também o da cópia local reconhecida); sem pacote, a pasta.
+    private string IdOf(InstalledPlugin plugin) => Store.StoreIdOf(plugin) ?? plugin.Folder;
+
+    private string StoreItemTitle(LocalCopy copy) =>
+        _known.GetValueOrDefault(copy.PackageId)?.Title is { Length: > 0 } title ? title : PluginStore.DisplayName(copy.PackageId);
 
     private StoreItem Item(string id, FeedPackage? package, InstalledPlugin? installed)
     {
         package ??= _known.GetValueOrDefault(id);
         return new(id, package, installed, installed is null ? null : Store.UpdateFor(id),
-            package is null ? PluginTrust.Community : Store.TrustOf(package), installed is null ? null : Store.BlockReason(installed));
+            package is null ? PluginTrust.Community : Store.TrustOf(package), installed is null ? null : Store.BlockReason(installed),
+            installed is null ? null : Store.LocalCopyOf(installed));
     }
 
     private PluginSettings? SettingsOf(StoreItem item) =>
         item.Installed is { } installed ? Store.SettingsOf(installed) : Store.SettingsOf(item.Id);
 
+    // O instalado pela Loja ou, sem ele, a cópia local do mesmo pacote (pasta ou DLL com o id): sem isso o card
+    // oferecia "Instalar" e o plugin ficava duplicado.
     private InstalledPlugin? InstalledOf(string id) =>
-        _installed.FirstOrDefault(p => id.Equals(p.PackageId, StringComparison.OrdinalIgnoreCase));
+        _installed.FirstOrDefault(p => id.Equals(p.PackageId, StringComparison.OrdinalIgnoreCase))
+        ?? _installed.FirstOrDefault(p => p.IsLocalCopyOf(id) || id.Equals(Store.StoreIdOf(p), StringComparison.OrdinalIgnoreCase));
 
     private static string Caption(StoreItem item)
     {
@@ -208,10 +244,10 @@
             parts.Add(StoreItem.Downloads(package.TotalDownloads));
         if (item.Installed?.Version is { } installed)
             parts.Add($"instalado {installed}");
+        else if (item.Manual)
+            parts.Add(item.Installed?.LocalVersion is { } local ? $"cópia local {local}" : "copiado à mão");
         else if (item.Package?.CompatibleVersion is { } version)
             parts.Add($"v{version}");
-        if (item.Manual)
-            parts.Add("copiado à mão");
         return string.Join(" · ", parts);
     }
 
@@ -222,13 +258,14 @@
         Store.MarkCatalogSeen();
         _installed = Store.Installed;
         OpenRequestedSettings();
-        _ = LoadIconsAsync(_installed.Select(p => p.PackageId ?? p.Folder).ToList());
+        _ = LoadIconsAsync(_installed.Select(IdOf).ToList());
         var policy = RefreshPolicyQuietly();
         // Vindo de um widget quebrado (Widgets e páginas), a Loja já abre procurando o plugin dele.
         _query = Busca;
         var search = Search(_query);
-        // Ao abrir a Loja, confere as atualizações (se o usuário não desligou nos Ajustes).
-        if (Store.UpdateCount == 0)
+        // Ao abrir a Loja, confere as atualizações (se o usuário não desligou nos Ajustes). Pasta copiada à mão ainda
+        // não reconhecida também pede a checagem: é ela que descobre se a cópia é de um pacote da Loja.
+        if (Store.UpdateCount == 0 || _installed.Any(p => p.PackageId is null && Store.LocalCopyOf(p) is null))
             _ = CheckUpdatesQuietly();
         await search;
         await policy;
@@ -248,7 +285,7 @@
         if (installed is null && Store.SettingsOf(folder) is null)
             return;
         // Instalado pela Loja ou copiado à mão: a página de sempre. Veio com o instalador: só nome e configurações.
-        var item = installed is not null ? Item(installed.PackageId ?? installed.Folder, null, installed) : new StoreItem(folder, null, null, null);
+        var item = installed is not null ? Item(IdOf(installed), null, installed) : new StoreItem(folder, null, null, null);
         _ = InvokeAsync(() => Details(item, openSettings: true));
     }
 
@@ -298,7 +335,10 @@
     // Instalados que a busca não trouxe: pede os dados de cada um (nome, ícone do feed) pelo id.
     private async Task LoadInstalledMetadataAsync()
     {
-        foreach (var id in _installed.Select(p => p.PackageId).OfType<string>().Where(id => !_known.ContainsKey(id)).ToList())
+        // Cópia local: a pasta e a DLL podem ter o id do pacote (o deploy.ps1 usa a mesma pasta da Loja).
+        var ids = _installed.SelectMany(p => p.PackageId is { } id ? new[] { id } : p.CandidatePackageIds)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Where(id => !_known.ContainsKey(id)).ToList();
+        foreach (var id in ids)
         {
             try
             {
@@ -383,6 +423,7 @@
             "install" => Install(item),
             "update" => Update(item),
             "remove" => Remove(item),
+            "replace" => Replace(item),
             _ => Task.CompletedTask,
         });
     }
@@ -416,8 +457,32 @@
 
     private async Task UpdateAll()
     {
-        foreach (var plugin in Store.Installed.Where(p => p.PackageId is { } id && Store.UpdateFor(id) is not null).ToList())
-            await Update(Item(plugin.PackageId!, null, plugin));
+        foreach (var plugin in Store.Installed.Where(p => Store.UpdateFor(p) is not null).ToList())
+            await Update(Item(IdOf(plugin), null, plugin));
+    }
+
+    // Cópia local de um pacote da Loja: o pacote entra no lugar dela (mesma pasta, ou a cópia sai se está noutra).
+    private async Task Replace(StoreItem item)
+    {
+        if (item.Installed is not { } copy)
+            return;
+        var version = item.Update ?? item.LocalCopyInfo?.Latest ?? item.Package?.CompatibleVersion;
+        var text = $"A cópia local na pasta <b>{System.Net.WebUtility.HtmlEncode(copy.Folder)}</b>" +
+                   (copy.LocalVersion is { } local ? $" (versão {local})" : "") +
+                   $" sai e a {(version is null ? "versão mais nova" : $"versão {version}")} da Loja entra no lugar, quando o manager reabrir. " +
+                   "Os widgets nas suas páginas e as configurações ficam." +
+                   (item.Trusted ? "" : $"<br/><br/>Este plugin é da <b>comunidade</b>: o código não foi revisado pelo OpenWigiDash. " +
+                       $"Instale só se confiar em quem publicou ({System.Net.WebUtility.HtmlEncode(item.Publisher ?? item.Id)}).");
+        var confirmed = await Dialogs.ShowMessageBoxAsync($"Trocar {item.Title} pela versão da Loja?", (MarkupString)text,
+            yesText: "Trocar", cancelText: "Cancelar");
+        if (confirmed != true)
+            return;
+        await Run(item, async () =>
+        {
+            var result = await Store.UpdateAsync(item.Id);
+            Snackbar.Add(result is null ? $"{item.Title} não mudou." : $"{item.Title} {result.Version} da Loja instalado no lugar da cópia local. Reinicie o manager para usar.",
+                result is null ? Severity.Info : Severity.Success);
+        });
     }
 
     private async Task Remove(StoreItem item)
