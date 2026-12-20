@@ -109,6 +109,18 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
     }
 
+    /// <summary>Por onde o aparelho conectado está: "Navegador" ou "Viewer"; null = desconectado.</summary>
+    public string? ClientOf(Guid id)
+    {
+        lock (_gate)
+            return _sessions.TryGetValue(id, out var session) ? session.Client : null;
+    }
+
+    // A página do navegador manda o User-Agent dele no WebSocket; o OpenWigiDash Viewer (ClientWebSocket do .NET) não manda.
+    internal static string ClientFrom(HttpRequestHead head) =>
+        head.Headers.TryGetValue("user-agent", out var agent) && agent.Contains("Mozilla", StringComparison.OrdinalIgnoreCase)
+            ? "Navegador" : "Viewer";
+
     public bool IsConnected(Guid id)
     {
         lock (_gate)
@@ -436,7 +448,7 @@ public sealed class NetworkDevices : IAsyncDisposable
         Session session;
         try
         {
-            session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, cancellationToken);
+            session = await Session.OpenAsync(this, pairing, new PixelSize(width, height), socket, ClientFrom(head), cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -538,19 +550,28 @@ public sealed class NetworkDevices : IAsyncDisposable
 
         public void SetShowWhenLocked(bool show) => _showWhenLocked = show;
 
+        /// <summary>"Navegador" ou "Viewer" (ver <see cref="ClientFrom"/>).</summary>
+        public string Client { get; private init; } = "Navegador";
+
         public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
-            CancellationToken cancellationToken)
+            string client, CancellationToken cancellationToken)
         {
             var store = ManagerPaths.Profiles;
             var deviceId = pairing.Id.ToString("D");
+            // Tela deste PC (deck do Viewer aqui): o antigo dispositivo virtual, um monitor.
+            var kind = pairing.ThisPc ? DeviceKind.Monitor : DeviceKind.Phone;
             // Primeira vez: perfil vazio com o nome do aparelho. Depois acompanha a tela de lá (girou, outra janela) e a
             // grade escolhida em Conexões: a automática (0 x 0) sai do tamanho novo, a escolhida fica, com as células
             // esticadas. O nome do perfil é dele.
             var profile = store.Resolve(deviceId,
-                _ => new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone },
-                p => p with { Kind = DeviceKind.Phone, Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows });
+                _ => new DeviceProfile { Name = pairing.Name, Kind = kind },
+                p => p with { Kind = kind, Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows });
 
-            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen)) { _showWhenLocked = pairing.ShowWhenLocked };
+            var session = new Session(owner, pairing, socket, new PageBuffer(profile.Screen))
+            {
+                _showWhenLocked = pairing.ShowWhenLocked,
+                Client = client,
+            };
             var options = store.OptionsFor(profile, owner._primary.Options with { SharedPlugins = owner._primary.Plugins });
             session._host = new DashboardHost(options, session._buffer, owner._loggers);
             await session._host.StartAsync(cancellationToken);
