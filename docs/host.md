@@ -61,8 +61,9 @@ As coordenadas chegam relativas ao widget.
 
 ## Página Conexões
 
-Tudo o que este PC desenha fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`): Dispositivos USB,
-**Telas deste PC (OpenWigiDash Viewer)**, Dispositivos na rede (qualquer aparelho com navegador ou com o Viewer). Cada
+Tudo o que este PC desenha fica numa página só, **Conexões** (`Components/Pages/Conexoes.razor`): Dispositivos USB e
+Dispositivos na rede (navegador ou OpenWigiDash Viewer; cada aparelho conectado mostra por onde, pelo User-Agent do
+WebSocket: o navegador manda, o Viewer não). Uma "tela neste PC" fica na mesma lista. Cada
 linha abre o editor no perfil do dispositivo (**Editar widgets**) e tem um lápis para renomear. Os formulários de
 adicionar só abrem no botão. No fim, recolhida, fica **Emuladores de WigiDash (para testes)**: as WigiDash simuladas
 pelo serviço (no código, `DeviceKind.Virtual`).
