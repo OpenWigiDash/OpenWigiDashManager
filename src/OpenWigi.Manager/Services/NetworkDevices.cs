@@ -23,7 +23,8 @@ using OpenWigi.Sdk;
 namespace OpenWigi.Manager.Services;
 
 /// <summary>Um celular ou PC pareado: abre a página com o <see cref="Token"/> e vira um dispositivo com perfil próprio.</summary>
-public sealed record NetworkPairing(Guid Id, string Name, string Token);
+/// <param name="Columns">Colunas da grade escolhidas em Conexões; 0 (com <paramref name="Rows"/>) = as que cabem na tela.</param>
+public sealed record NetworkPairing(Guid Id, string Name, string Token, int Columns = 0, int Rows = 0);
 
 /// <summary>
 /// Celular e outros PCs na mesma rede como dispositivos. O manager serve uma página (HTTP, sem nada a instalar do outro
@@ -99,7 +100,7 @@ public sealed class NetworkDevices : IAsyncDisposable
     public NetworkPairing Pair(string name)
     {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
-        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? "Celular" : name.Trim(), token);
+        var pairing = new NetworkPairing(Guid.NewGuid(), string.IsNullOrWhiteSpace(name) ? "Dispositivo na rede" : name.Trim(), token);
         lock (_gate)
         {
             _pairings.Add(pairing);
@@ -116,6 +117,57 @@ public sealed class NetworkDevices : IAsyncDisposable
         lock (_gate)
         {
             _pairings.RemoveAll(p => p.Id == id);
+            Save();
+            _sessions.Remove(id, out session);
+        }
+        if (session is not null)
+            await session.CloseAsync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Renomeia o aparelho: o pareamento, o perfil dele (seletor do editor) e, se estiver conectado, a lista de
+    /// dispositivos na hora. O título da aba no navegador muda na próxima vez que a página abrir.
+    /// </summary>
+    public void Rename(Guid id, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return;
+        Session? session;
+        lock (_gate)
+        {
+            var index = _pairings.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return;
+            _pairings[index] = _pairings[index] with { Name = name };
+            Save();
+            _sessions.TryGetValue(id, out session);
+        }
+        var store = new ProfileStore(_primary.Options.DataDirectory);
+        var profiles = store.Load().ToList();
+        var deviceId = id.ToString("D");
+        var index2 = profiles.FindIndex(p => p.Kind == DeviceKind.Phone && string.Equals(p.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+        if (index2 >= 0)
+        {
+            profiles[index2] = profiles[index2] with { Name = name };
+            store.Save(profiles);
+        }
+        if (session?.Host is { } host)
+            _agent.RegisterLocal(session.LocalKey, name, name, host);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Muda a grade do aparelho (0 x 0 = automática). A conexão dele cai e volta sozinha já com a grade nova.</summary>
+    public async Task SetGridAsync(Guid id, int columns, int rows)
+    {
+        Session? session;
+        lock (_gate)
+        {
+            var index = _pairings.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return;
+            _pairings[index] = _pairings[index] with { Columns = columns, Rows = rows };
             Save();
             _sessions.Remove(id, out session);
         }
@@ -206,8 +258,26 @@ public sealed class NetworkDevices : IAsyncDisposable
         {
             if (head.Path == "/ws" && head.IsWebSocket)
                 await ServeWebSocketAsync(stream, head, cancellationToken);
+            else if (head.Path == "/check")
+            {
+                // O manager de outro PC confere o link antes de adicionar a tela: o código vale? Responde o nome deste PC.
+                if (PairingOf(head.QueryValue("t")) is null)
+                    await RespondAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Código inválido"u8.ToArray(), cancellationToken);
+                else
+                    await RespondAsync(stream, "200 OK", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(Environment.MachineName), cancellationToken);
+            }
+            else if (Icon(head.Path) is { } icon)
+                await RespondAsync(stream, "200 OK", icon.Type, icon.Bytes, cancellationToken);
             else if (head.Path is "/" or "/index.html")
-                await RespondAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page), cancellationToken);
+            {
+                // O título da aba é o nome que o aparelho ganhou no pareamento (em Conexões).
+                var title = PairingOf(head.QueryValue("t")) is { } paired
+                    ? $"{System.Net.WebUtility.HtmlEncode(paired.Name)} · OpenWigiDash"
+                    : "OpenWigiDash";
+                await RespondAsync(stream, "200 OK", "text/html; charset=utf-8",
+                    Encoding.UTF8.GetBytes(Page.Replace("<title>OpenWigiDash</title>", $"<title>{title}</title>", StringComparison.Ordinal)),
+                    cancellationToken);
+            }
             else
                 await RespondAsync(stream, "404 Not Found", "text/plain; charset=utf-8", "Não encontrado"u8.ToArray(), cancellationToken);
         }
@@ -221,6 +291,34 @@ public sealed class NetworkDevices : IAsyncDisposable
         }
     }
 
+    // O ícone do OpenWigiDash para a aba do navegador e o atalho na tela inicial (embutidos no manager).
+    private static (string Type, byte[] Bytes)? Icon(string path)
+    {
+        var (resource, type) = path switch
+        {
+            "/favicon.ico" => ("openwigidash.ico", "image/x-icon"),
+            "/icon.svg" => ("openwigidash.svg", "image/svg+xml"),
+            "/icon-256.png" => ("openwigidash-256.png", "image/png"),
+            _ => ((string?)null, (string?)null),
+        };
+        if (resource is null || type is null)
+            return null;
+        using var stream = typeof(NetworkDevices).Assembly.GetManifestResourceStream($"OpenWigi.Manager.Web.{resource}");
+        if (stream is null)
+            return null;
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return (type, copy.ToArray());
+    }
+
+    /// <summary>O aparelho pareado com esse código, ou null.</summary>
+    public NetworkPairing? PairingOf(string? token)
+    {
+        var given = Encoding.UTF8.GetBytes(token ?? string.Empty);
+        lock (_gate)
+            return _pairings.FirstOrDefault(p => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(p.Token), given));
+    }
+
     private static async Task RespondAsync(Stream stream, string status, string type, byte[] body, CancellationToken cancellationToken)
     {
         var header = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -230,11 +328,7 @@ public sealed class NetworkDevices : IAsyncDisposable
 
     private async Task ServeWebSocketAsync(Stream stream, HttpRequestHead head, CancellationToken cancellationToken)
     {
-        NetworkPairing? pairing;
-        lock (_gate)
-            pairing = _pairings.FirstOrDefault(p => CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(p.Token), Encoding.UTF8.GetBytes(head.QueryValue("t") ?? string.Empty)));
-        if (pairing is null)
+        if (PairingOf(head.QueryValue("t")) is not { } pairing)
         {
             await RespondAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Código inválido"u8.ToArray(), cancellationToken);
             return;
@@ -328,6 +422,10 @@ public sealed class NetworkDevices : IAsyncDisposable
 
         private string Key => $"net-{_pairing.Id:N}";
 
+        public string LocalKey => Key;
+
+        public DashboardHost? Host => _host;
+
         public static async Task<Session> OpenAsync(NetworkDevices owner, NetworkPairing pairing, PixelSize size, WebSocket socket,
             CancellationToken cancellationToken)
         {
@@ -336,14 +434,20 @@ public sealed class NetworkDevices : IAsyncDisposable
             var deviceId = pairing.Id.ToString("D");
             if (ProfileStore.Match(profiles, DeviceKind.Phone, deviceId) is not { } profile)
             {
-                profile = new DeviceProfile { Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height };
+                profile = new DeviceProfile
+                {
+                    Name = pairing.Name, Kind = DeviceKind.Phone, DeviceId = deviceId, Width = size.Width, Height = size.Height,
+                    Columns = pairing.Columns, Rows = pairing.Rows,
+                };
                 profiles.Add(profile);
                 store.Save(profiles);
             }
-            else if (profile.Width != size.Width || profile.Height != size.Height)
+            // A tela de lá mudou (girou, outra janela) ou a grade foi escolhida em Conexões: o perfil acompanha. Grade
+            // automática (0 x 0) sai do tamanho novo; a escolhida fica, com as células esticadas.
+            if (profile.Width != size.Width || profile.Height != size.Height || profile.Columns != pairing.Columns || profile.Rows != pairing.Rows
+                || profile.Name != pairing.Name)
             {
-                // A tela de lá mudou (girou, outra janela): a grade sai do tamanho novo.
-                var resized = profile with { Width = size.Width, Height = size.Height, Columns = 0, Rows = 0 };
+                var resized = profile with { Width = size.Width, Height = size.Height, Columns = pairing.Columns, Rows = pairing.Rows, Name = pairing.Name };
                 profiles[profiles.IndexOf(profile)] = resized;
                 store.Save(profiles);
                 profile = resized;
@@ -468,21 +572,74 @@ public sealed class NetworkDevices : IAsyncDisposable
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
 <title>OpenWigiDash</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/icon-256.png">
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
-#s{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#c9cbd3;font:15px system-ui,sans-serif;background:#121318d0;padding:10px 14px;border-radius:8px;text-align:center;max-width:80%}
-#f{position:fixed;right:10px;bottom:10px;opacity:.6;font:13px system-ui,sans-serif;background:#121318;color:#c9cbd3;border:1px solid #444;border-radius:6px;padding:6px 10px}
+canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;transition:filter .4s,opacity .4s}
+body.off canvas{filter:grayscale(1) brightness(.35) blur(1px);pointer-events:none}
+#s{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(1);color:#c9cbd3;font:15px system-ui,sans-serif;background:#16171dee;padding:22px 26px 18px;border-radius:14px;text-align:center;max-width:min(80%,360px);box-shadow:0 10px 40px #000a;transition:opacity .3s,transform .3s}
+body:not(.off) #s{opacity:0;transform:translate(-50%,-50%) scale(.92);pointer-events:none}
+#s .ring{width:42px;height:42px;margin:0 auto 14px;border-radius:50%;border:4px solid #ffffff1a;border-top-color:#5b8def;animation:spin 1s linear infinite}
+#s.bad .ring{border-top-color:#e0a03c}
+#s.stop .ring{animation:none;border-color:#e0573c}
+#s b{display:block;font-size:16px;color:#fff;margin-bottom:4px}
+#s small{display:block;color:#8d909c;font-size:13px;min-height:1.2em}
+#s .bar{height:3px;background:#ffffff14;border-radius:2px;margin:14px 0 12px;overflow:hidden}
+#s .bar i{display:block;height:100%;width:0;background:#5b8def;border-radius:2px}
+#s button{font:14px system-ui,sans-serif;background:#5b8def;color:#fff;border:0;border-radius:8px;padding:8px 16px}
+#s button:disabled{opacity:.5}
+@keyframes spin{to{transform:rotate(360deg)}}
+#ok{position:fixed;left:50%;top:14px;transform:translate(-50%,-60px);font:13px system-ui,sans-serif;background:#1f7a4a;color:#fff;border-radius:16px;padding:6px 14px;transition:transform .35s;pointer-events:none}
+#ok.show{transform:translate(-50%,0)}
+#f{position:fixed;right:10px;bottom:10px;opacity:.6;font:13px system-ui,sans-serif;background:#121318;color:#c9cbd3;border:1px solid #444;border-radius:6px;padding:6px 10px;transition:opacity .3s}
+body.off #f{opacity:.15;pointer-events:none}
 </style>
 </head>
-<body>
+<body class="off">
 <canvas id="c"></canvas>
-<div id="s">Conectando ao PC…</div>
+<div id="s"><div class="ring"></div><b id="st">Conectando ao PC…</b><small id="sd"></small><div class="bar"><i id="sb"></i></div><button id="sr">Tentar agora</button></div>
+<div id="ok">Conectado</div>
 <button id="f">Tela cheia</button>
 <script>
 const t = new URLSearchParams(location.search).get('t');
-const c = document.getElementById('c'), g = c.getContext('2d'), s = document.getElementById('s'), f = document.getElementById('f');
-let ws = null, down = false, retry = null;
+const $ = id => document.getElementById(id);
+const c = $('c'), g = c.getContext('2d'), s = $('s'), f = $('f'), st = $('st'), sd = $('sd'), sb = $('sb'), sr = $('sr'), ok = $('ok');
+let ws = null, down = false, retry = null, tick = null, tries = 0, opened = false, everOpened = false, adjusting = false;
+
+// Desconectado: a tela fica apagada (sem toque), o cartão mostra a tentativa e a contagem até a próxima.
+function offline(title, detail, kind) {
+  document.body.classList.add('off');
+  s.className = kind || '';
+  st.textContent = title;
+  sd.textContent = detail || '';
+}
+
+function online() {
+  document.body.classList.remove('off');
+  if (everOpened && !adjusting) { ok.classList.add('show'); setTimeout(() => ok.classList.remove('show'), 1600); }
+  everOpened = true; adjusting = false; tries = 0;
+}
+
+// Espera 1, 2, 4, 8 e depois 10 s entre as tentativas, com a barra andando até a próxima.
+function schedule() {
+  clearTimeout(retry); clearInterval(tick);
+  tries++;
+  const wait = Math.min(10, 2 ** Math.min(tries - 1, 3)) * 1000, start = Date.now();
+  const hint = !navigator.onLine ? 'Este aparelho está sem rede.'
+    : tries >= 4 ? 'O PC está ligado, com o OpenWigiDash aberto e na mesma rede? Se ele esqueceu este aparelho, pareie de novo.'
+    : 'O PC pode estar reiniciando ou fora da rede.';
+  offline('Sem conexão com o PC', `Tentativa ${tries} · ${hint}`, tries >= 4 ? 'bad' : '');
+  sr.disabled = false;
+  sb.style.transition = 'none'; sb.style.width = '0';
+  tick = setInterval(() => { sb.style.transition = 'width .25s linear'; sb.style.width = Math.min(100, (Date.now() - start) / wait * 100) + '%'; }, 250);
+  retry = setTimeout(connect, wait);
+}
+
+sr.onclick = () => { clearTimeout(retry); clearInterval(tick); connect(); };
+addEventListener('online', () => { if (!opened) sr.onclick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !opened) sr.onclick(); });
 
 function size() {
   const r = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -490,12 +647,15 @@ function size() {
 }
 
 function connect() {
-  retry = null;
-  if (!t) { s.textContent = 'Abra o link de pareamento do OpenWigiDash (o do QR, com o código).'; return; }
+  retry = null; clearInterval(tick);
+  if (!t) { offline('Link incompleto', 'Abra o link de pareamento do OpenWigiDash (o do QR, com o código).', 'stop'); sr.style.display = 'none'; return; }
+  if (adjusting) offline('Ajustando a tela…', 'O PC está refazendo a grade para o tamanho novo.');
+  else offline(tries ? 'Reconectando…' : 'Conectando ao PC…', `${location.host}${tries ? ' · tentativa ' + (tries + 1) : ''}`, tries >= 4 ? 'bad' : '');
+  sr.disabled = true; sb.style.transition = 'none'; sb.style.width = '0';
   const [w, h] = size();
   ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(t)}&w=${w}&h=${h}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { s.style.display = 'none'; };
+  ws.onopen = () => { opened = true; online(); };
   ws.onmessage = e => {
     const v = new DataView(e.data);
     const top = v.getUint16(0, true), rows = v.getUint16(2, true), W = v.getUint16(4, true), H = v.getUint16(6, true);
@@ -511,9 +671,11 @@ function connect() {
     g.putImageData(d, 0, top);
   };
   ws.onclose = () => {
-    s.style.display = '';
-    s.textContent = 'Sem conexão com o PC. Tentando de novo…';
-    if (!retry) retry = setTimeout(connect, 2000);
+    const wasOpen = opened;
+    opened = false;
+    if (down) down = false;
+    if (adjusting && wasOpen) { connect(); return; }
+    if (!retry) schedule();
   };
 }
 
@@ -544,7 +706,7 @@ let resizing = null;
 addEventListener('resize', () => {
   clearTimeout(resizing);
   // Girou ou mudou a janela: reconecta com o tamanho novo, e o PC refaz a grade.
-  resizing = setTimeout(() => { if (ws && ws.readyState === 1) ws.close(); }, 800);
+  resizing = setTimeout(() => { if (ws && ws.readyState === 1) { adjusting = true; ws.close(); } }, 800);
 });
 connect();
 </script>

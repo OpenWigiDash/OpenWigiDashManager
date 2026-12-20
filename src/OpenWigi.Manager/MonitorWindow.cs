@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using OpenWigi.Device.Protocol;
 using OpenWigi.Manager.Services;
 
@@ -14,8 +15,8 @@ namespace OpenWigi.Manager;
 
 /// <summary>
 /// A tela do aparelho numa janela sem borda, presa a um ponto de um monitor: um "WigiDash no monitor".
-/// Por enquanto é um espelho: mostra a mesma cópia da tela que a prévia, e o clique ou o toque nela vira
-/// toque no painel, como se fosse no aparelho.
+/// Mostra o que a fonte dela der (espelho de uma WigiDash, monitor com perfil próprio ou a tela de outro PC), e o
+/// clique ou o toque nela vira toque, como se fosse no aparelho. Pode haver várias, uma por <see cref="ScreenWindow"/>.
 /// </summary>
 /// <remarks>
 /// Não rouba o foco: a janela tem <c>WS_EX_NOACTIVATE</c> e responde <c>MA_NOACTIVATE</c> ao clique, então quem
@@ -27,6 +28,8 @@ public sealed class MonitorWindow : Window
 {
     private readonly IScreenSource _source;
     private readonly ManagerSettings _settings;
+    private readonly Guid _id;
+    private readonly MenuItem[] _layerItems;
     private readonly WriteableBitmap _bitmap;
     private readonly Image _image;
     private readonly TextBlock _status;
@@ -36,13 +39,18 @@ public sealed class MonitorWindow : Window
     private bool _editing;
     private MonitorLayer _layer;
 
-    /// <param name="source">O espelho da WigiDash (<see cref="AgentScreenSource"/>) ou o dispositivo próprio da janela (<see cref="LocalDevice"/>).</param>
-    public MonitorWindow(IScreenSource source, ManagerSettings settings)
+    /// <param name="source">O espelho de uma WigiDash (<see cref="AgentScreenSource"/>), o dispositivo próprio da janela (<see cref="LocalDevice"/>) ou a tela de outro PC.</param>
+    /// <param name="id">A <see cref="ScreenWindow"/> que esta janela mostra (onde o lugar dela é gravado).</param>
+    /// <param name="openRoute">Abre o manager numa página (o "Abrir Conexões" do menu).</param>
+    /// <param name="editWidgets">Abre o editor no perfil do dispositivo; null quando os widgets não são deste PC (tela de outro PC).</param>
+    public MonitorWindow(IScreenSource source, ManagerSettings settings, Guid id, string name, Action<string> openRoute,
+        Action? editWidgets)
     {
         _source = source;
         _settings = settings;
+        _id = id;
         _bitmap = new WriteableBitmap(source.Size.Width, source.Size.Height, 96, 96, PixelFormats.Bgr565, null);
-        Title = "OpenWigiDash — monitor";
+        Title = $"OpenWigiDash — {name}";
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/openwigidash.ico"));
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
@@ -77,7 +85,7 @@ public sealed class MonitorWindow : Window
         };
 
         var done = new Button { Content = "Concluir", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 8, 0, 0) };
-        done.Click += (_, _) => _settings.MonitorWindowEditing = false;
+        done.Click += (_, _) => _settings.EditingScreenWindow = null;
         var hint = new TextBlock
         {
             Text = "Arraste para mover. Puxe as bordas para mudar o tamanho.",
@@ -121,6 +129,66 @@ public sealed class MonitorWindow : Window
         };
         root.LostMouseCapture += (_, _) => _pressed = false;
 
+        // Botão direito: os ajustes desta janela sem abrir o manager. O clique direito nunca vira toque.
+        var menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = name, IsEnabled = false, FontWeight = FontWeights.SemiBold, Icon = Glyph("\uE7F4") });
+        menu.Items.Add(new Separator());
+        var move = new MenuItem { Header = "Mover e ajustar", Icon = Glyph("\uE7C2") };
+        move.Click += (_, _) => _settings.EditingScreenWindow = _editing ? null : _id;
+        menu.Items.Add(move);
+        var layer = new MenuItem { Header = "Camada", Icon = Glyph("\uE81E") };
+        _layerItems =
+        [
+            LayerItem("Sempre por cima", MonitorLayer.Topmost),
+            LayerItem("Como uma janela comum", MonitorLayer.Normal),
+            LayerItem("Atrás de todas", MonitorLayer.Bottom),
+        ];
+        foreach (var item in _layerItems)
+            layer.Items.Add(item);
+        menu.Items.Add(layer);
+        menu.Items.Add(new Separator());
+        if (editWidgets is not null)
+        {
+            var edit = new MenuItem { Header = "Editar widgets", Icon = Glyph("\uE70F") };
+            edit.Click += (_, _) => editWidgets();
+            menu.Items.Add(edit);
+        }
+        var connections = new MenuItem { Header = "Abrir Conexões", Icon = Glyph("\uE703") };
+        connections.Click += (_, _) => openRoute("/conexoes");
+        menu.Items.Add(connections);
+        menu.Items.Add(new Separator());
+        var close = new MenuItem { Header = "Fechar esta janela", Icon = Glyph("\uE8BB") };
+        close.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Enabled = false });
+        };
+        menu.Items.Add(close);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem
+        {
+            Header = "Ctrl + arrastar: mover · Ctrl + roda do mouse: tamanho",
+            IsEnabled = false,
+            Icon = Glyph("\uE946"),
+        });
+        menu.Opened += (_, _) =>
+        {
+            move.Header = _editing ? "Concluir mover e ajustar" : "Mover e ajustar";
+            foreach (var item in _layerItems)
+                item.IsChecked = (MonitorLayer)item.Tag == _layer;
+        };
+        root.ContextMenu = menu;
+
+        // Ctrl + roda do mouse: muda o tamanho em volta do centro. O lugar só é gravado quando a roda para, porque
+        // gravar refaz a grade de um dispositivo virtual.
+        _saveSize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _saveSize.Tick += (_, _) =>
+        {
+            _saveSize.Stop();
+            SavePlacement();
+        };
+        root.MouseWheel += OnWheel;
+
         _source.PixelsChanged += OnPreview;
         _source.Changed += OnStatus;
         Closed += (_, _) =>
@@ -132,8 +200,52 @@ public sealed class MonitorWindow : Window
         OnStatus();
     }
 
+    private readonly DispatcherTimer _saveSize;
+
+    // Ícone do menu na fonte de ícones do Windows 11 (com a do Windows 10 no lugar quando ela não existe).
+    private static TextBlock Glyph(string glyph) => new()
+    {
+        Text = glyph,
+        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+        FontSize = 14,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    // A janela não pega o foco (WS_EX_NOACTIVATE), então o estado do teclado vem direto do Windows, não do WPF.
+    private static bool CtrlDown() => (GetAsyncKeyState(VkControl) & 0x8000) != 0;
+
+    private void OnWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!_editing && !CtrlDown())
+            return;
+        e.Handled = true;
+        if (_hwnd == IntPtr.Zero || !GetWindowRect(_hwnd, out var rect))
+            return;
+        var factor = e.Delta > 0 ? 1.05 : 1 / 1.05;
+        var width = Math.Max(64, (int)Math.Round(rect.Width * factor));
+        // O espelho guarda a proporção da WigiDash; os outros só crescem por igual.
+        var height = _source is AgentScreenSource ? (int)Math.Round(width / Ratio) : Math.Max(40, (int)Math.Round(rect.Height * factor));
+        var x = rect.Left + (rect.Width - width) / 2;
+        var y = rect.Top + (rect.Height - height) / 2;
+        SetWindowPos(_hwnd, IntPtr.Zero, x, y, width, height, SwpNoZOrder | SwpNoActivate);
+        _saveSize.Stop();
+        _saveSize.Start();
+    }
+
+    private MenuItem LayerItem(string header, MonitorLayer layer)
+    {
+        var item = new MenuItem { Header = header, Tag = layer, IsCheckable = false };
+        item.Click += (_, _) =>
+        {
+            if (_settings.ScreenWindowOf(_id) is { } window)
+                _settings.SaveScreenWindow(window with { Layer = layer });
+        };
+        return item;
+    }
+
     /// <summary>Põe a janela no lugar guardado e aplica camada e modo de edição. Chame na thread da UI.</summary>
-    public void Apply(MonitorWindowOptions options, bool editing)
+    public void Apply(ScreenWindow options, bool editing)
     {
         EnsureHandle();
         _layer = options.Layer;
@@ -145,7 +257,11 @@ public sealed class MonitorWindow : Window
     }
 
     /// <summary>Os monitores mudaram (ligou, desligou, mudou a resolução): volta para o lugar guardado.</summary>
-    public void Reposition() => Apply(_settings.MonitorWindow, _settings.MonitorWindowEditing);
+    public void Reposition()
+    {
+        if (_settings.ScreenWindowOf(_id) is { } window)
+            Apply(window, _settings.EditingScreenWindow == _id);
+    }
 
     private void Place(MonitorPlacement? placement)
     {
@@ -191,7 +307,8 @@ public sealed class MonitorWindow : Window
             return;
         var placement = new MonitorPlacement(monitor.Id, monitor.Name,
             rect.Left - monitor.Bounds.Left, rect.Top - monitor.Bounds.Top, rect.Width, rect.Height);
-        _settings.MonitorWindow = _settings.MonitorWindow with { Placement = placement };
+        if (_settings.ScreenWindowOf(_id) is { } window)
+            _settings.SaveScreenWindow(window with { Placement = placement });
     }
 
     private void SetEditing(bool editing)
@@ -222,7 +339,8 @@ public sealed class MonitorWindow : Window
 
     private void OnPress(object sender, MouseButtonEventArgs e)
     {
-        if (_editing)
+        // No modo de edição, ou com o Ctrl apertado, o clique arrasta a janela em vez de tocar.
+        if (_editing || CtrlDown())
         {
             // DragMove entra no laço de mover do Windows, que termina com WM_EXITSIZEMOVE (onde o lugar é gravado).
             DragMove();
@@ -344,6 +462,11 @@ public sealed class MonitorWindow : Window
         public int X, Y, Cx, Cy;
         public uint Flags;
     }
+
+    private const int VkControl = 0x11;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr hwnd, int index);

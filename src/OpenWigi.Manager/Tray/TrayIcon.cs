@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using OpenWigi.Manager.Services;
@@ -8,9 +9,11 @@ using OpenWigi.Manager.Services;
 namespace OpenWigi.Manager.Tray;
 
 /// <summary>
-/// Ícone da bandeja (assets/branding/tray). O ponto no canto diz o estado: verde = com a tela,
-/// cinza = tela em outra sessão, âmbar = sem aparelho ou serviço. Há uma versão para a barra de
-/// tarefas escura e outra para a clara, trocada quando o usuário muda o tema do Windows.
+/// Ícone da bandeja (assets/branding/tray). O ponto no canto resume tudo o que este PC projeta e exibe: verde = todo
+/// dispositivo conectado mostra o painel deste usuário e toda tela de outro PC recebe imagem; âmbar = algum precisa de
+/// atenção (WigiDash com outra sessão, tela de outro PC sem conexão); cinza = nada mostrando (sem serviço ou sem
+/// dispositivo). Celular pareado e desligado não conta. Há uma versão para a barra de tarefas escura e outra para a
+/// clara, trocada quando o usuário muda o tema do Windows.
 /// </summary>
 public sealed class TrayIcon : IDisposable
 {
@@ -22,12 +25,19 @@ public sealed class TrayIcon : IDisposable
     private readonly UserPreferenceChangedEventHandler _onTheme;
     private readonly Dictionary<string, Icon> _cache = [];
     private string? _shown;
+    private readonly Func<IReadOnlyList<TrayDisplay>> _displays;
+    private readonly ToolStripSeparator _devicesEnd = new();
+    private readonly List<ToolStripItem> _deviceItems = [];
     private Action? _balloonClick;
 
     /// <param name="post">Leva a atualização para a thread da UI (o agente avisa de outra thread).</param>
-    public TrayIcon(AgentClient agent, Action<Action> post, Action open, Action openPreview, Action exit)
+    /// <param name="displays">As telas de outros PCs que este PC exibe (ligadas), com o estado de cada uma.</param>
+    /// <param name="openRoute">Abre o manager numa página (o "Conexões..." do menu).</param>
+    public TrayIcon(AgentClient agent, Action<Action> post, Action open, Action openPreview, Action exit,
+        Func<IReadOnlyList<TrayDisplay>> displays, Action<string> openRoute)
     {
         _agent = agent;
+        _displays = displays;
         _onChanged = () => post(Update);
         _onTheme = (_, e) =>
         {
@@ -40,8 +50,11 @@ public sealed class TrayIcon : IDisposable
         var menu = new ContextMenuStrip();
         menu.Items.Add("Abrir o OpenWigiDash", null, (_, _) => post(open));
         menu.Items.Add("Prévia do aparelho", null, (_, _) => post(openPreview));
-        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Conexões...", null, (_, _) => post(() => openRoute("/conexoes")));
+        menu.Items.Add(_devicesEnd);
         menu.Items.Add("Sair", null, (_, _) => post(exit));
+        // A lista dos dispositivos e das telas, com o estado de cada um, montada na hora de abrir.
+        menu.Opening += (_, _) => FillDevices(menu);
 
         _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
         _icon.MouseClick += (_, e) =>
@@ -88,14 +101,25 @@ public sealed class TrayIcon : IDisposable
         _cache.Clear();
     }
 
+    /// <summary>As telas de outros PCs mudaram (conectou, caiu, abriu, fechou). Na thread da UI.</summary>
+    public void Refresh() => Update();
+
     private void Update()
     {
         var status = _agent.Status;
+        var items = Items();
+        var ok = items.Count(i => i.State == TrayState.Ok);
+        var attention = items.Count(i => i.State == TrayState.Attention);
+        var state = attention > 0 ? TrayState.Attention : ok > 0 ? TrayState.Ok : TrayState.Idle;
+
         // Texto da dica: até 127 caracteres no Windows.
-        var text = $"OpenWigiDash {AppVersion.Display} — {(_agent.Status != AgentStatus.NoService && _agent.Device.Reconnecting ? "reconectando ao aparelho" : Describe(status))}";
+        var summary = items.Count == 0
+            ? status != AgentStatus.NoService && _agent.Device.Reconnecting ? "reconectando ao aparelho" : Describe(status)
+            : $"{items.Count} {(items.Count == 1 ? "tela" : "telas")}: {ok} ok" + (attention > 0 ? $", {attention} {(attention == 1 ? "precisa" : "precisam")} de atenção" : string.Empty);
+        var text = $"OpenWigiDash {AppVersion.Display} — {summary}";
         _icon.Text = text.Length > 127 ? text[..127] : text;
 
-        var name = ResourceName(status, TaskbarIsLight());
+        var name = ResourceName(state, TaskbarIsLight());
         if (name == _shown)
             return;
         _icon.Icon = Load(name);
@@ -110,16 +134,72 @@ public sealed class TrayIcon : IDisposable
         _ => "serviço não encontrado",
     };
 
-    internal static string ResourceName(AgentStatus status, bool light)
+    // Verde = tudo certo; âmbar = algum precisa de atenção; cinza = nada mostrando.
+    internal static string ResourceName(TrayState state, bool light)
     {
-        var state = status switch
+        var file = state switch
         {
-            AgentStatus.Owner => "owner",
-            AgentStatus.Waiting => "waiting",
-            _ => "nodevice",
+            TrayState.Ok => "owner",
+            TrayState.Attention => "nodevice",
+            _ => "waiting",
         };
-        return $"tray-{state}-{(light ? "light" : "dark")}.ico";
+        return $"tray-{file}-{(light ? "light" : "dark")}.ico";
     }
+
+    // O que conta para a cor: as WigiDash conectadas do serviço, os dispositivos do próprio manager (monitor, aparelho
+    // na rede conectado) e as telas de outros PCs ligadas. Dispositivo desligado ou celular fora do ar não conta.
+    private List<TrayItem> Items()
+    {
+        var items = new List<TrayItem>();
+        if (_agent.Status != AgentStatus.NoService)
+        {
+            foreach (var device in _agent.DeviceViews)
+            {
+                if (device.Local)
+                    items.Add(new TrayItem(device.Name, "mostrando o seu painel", TrayState.Ok));
+                else if (device.Entry.Connected)
+                    items.Add(device.IsOwner
+                        ? new TrayItem(device.Name, "mostrando o seu painel", TrayState.Ok)
+                        : new TrayItem(device.Name, "com outra sessão ou PC bloqueado", TrayState.Attention));
+            }
+        }
+        else
+        {
+            foreach (var device in _agent.DeviceViews.Where(d => d.Local))
+                items.Add(new TrayItem(device.Name, "mostrando o seu painel", TrayState.Ok));
+        }
+        foreach (var display in _displays())
+            items.Add(display.Live
+                ? new TrayItem(display.Name, "recebendo a tela do outro PC", TrayState.Ok)
+                : new TrayItem(display.Name, string.IsNullOrEmpty(display.Reason) ? "sem conexão" : display.Reason, TrayState.Attention));
+        return items;
+    }
+
+    private void FillDevices(ContextMenuStrip menu)
+    {
+        foreach (var item in _deviceItems)
+        {
+            menu.Items.Remove(item);
+            item.Dispose();
+        }
+        _deviceItems.Clear();
+        var items = Items();
+        if (items.Count == 0)
+            return;
+        var index = menu.Items.IndexOf(_devicesEnd);
+        var separator = new ToolStripSeparator();
+        menu.Items.Insert(index++, separator);
+        _deviceItems.Add(separator);
+        foreach (var item in items)
+        {
+            var mark = item.State == TrayState.Ok ? "●" : "▲";
+            var entry = new ToolStripMenuItem($"{mark} {item.Name}: {item.Text}") { Enabled = false };
+            menu.Items.Insert(index++, entry);
+            _deviceItems.Add(entry);
+        }
+    }
+
+    private sealed record TrayItem(string Name, string Text, TrayState State);
 
     // O NotifyIcon escolhe o tamanho certo (16, 20, 24, 32) de dentro do .ico conforme o DPI.
     private Icon Load(string name)
@@ -140,3 +220,19 @@ public sealed class TrayIcon : IDisposable
         return key?.GetValue("SystemUsesLightTheme") is int value && value == 1;
     }
 }
+
+/// <summary>O resumo da bandeja.</summary>
+public enum TrayState
+{
+    /// <summary>Nada mostrando: sem serviço ou sem dispositivo conectado.</summary>
+    Idle,
+
+    /// <summary>Todo dispositivo conectado e toda tela de outro PC estão certos.</summary>
+    Ok,
+
+    /// <summary>Algum dispositivo ou tela precisa de atenção.</summary>
+    Attention,
+}
+
+/// <summary>Uma tela de outro PC que este PC exibe, para a bandeja.</summary>
+public sealed record TrayDisplay(string Name, bool Live, string Reason);
