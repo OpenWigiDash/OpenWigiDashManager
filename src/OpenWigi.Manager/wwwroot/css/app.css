@@ -1142,10 +1142,25 @@ html:has(.owd-main-editor) body {
     padding: 4px 12px 16px;
 }
 
-/* Tela do plugin: o que ele fixar mais largo que o painel rola de lado em vez de vazar. */
+/* Tela do plugin: desenhada pelo plugin, muitas vezes pensando na coluna larga do editor antigo. No painel
+   Propriedades, mais estreito, as linhas quebram e nenhum campo passa da largura do painel (um min-width fixo de
+   320 px abria uma barra de rolagem lateral). O que ainda assim ficar mais largo rola de lado em vez de vazar. */
 .owd-widget-settings {
     max-width: 100%;
     overflow-x: auto;
+}
+
+.owd-widget-settings .mud-stack-row {
+    flex-wrap: wrap;
+}
+
+.owd-widget-settings .mud-stack-row > * {
+    max-width: 100%;
+}
+
+.owd-widget-settings .mud-input-control {
+    min-width: 0 !important;
+    max-width: 100%;
 }
 
 /* Barra de status. */
