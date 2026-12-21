@@ -1057,12 +1057,19 @@ html, body {
     margin: 8px 12px 0;
 }
 
+/* Em "Caber" o Canvas sempre cabe, então a área não rola: com overflow auto, um arredondamento de meio pixel fazia
+   a barra de rolagem aparecer, o Canvas encolher, a barra sumir e o Canvas crescer de novo, sem parar (a tela
+   piscava). Só o "100%" rola. */
 .owd-wb-stage {
     flex: 1 1 auto;
     min-height: 0;
-    overflow: auto;
+    overflow: hidden;
     container-type: size;
     scrollbar-width: thin;
+}
+
+.owd-wb-canvas.actual .owd-wb-stage {
+    overflow: auto;
 }
 
 .owd-wb-stage-inner {
@@ -1077,7 +1084,7 @@ html, body {
 }
 
 .owd-wb-canvas .owd-canvas {
-    width: min(calc(100cqw - 32px), calc((100cqh - 32px) * var(--owd-aspect, 1016 / 592)));
+    width: min(calc(100cqw - 34px), calc((100cqh - 34px) * var(--owd-aspect, 1016 / 592)));
     flex: none;
 }
 
