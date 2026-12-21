@@ -6,7 +6,7 @@ using OpenWigi.Service.Agents;
 namespace OpenWigi.Service.Device;
 
 /// <summary>
-/// WigiDash de mentira, para quem não tem o aparelho ("Aparelho ativo" no manager). Aceita
+/// WigiDash de mentira, para quem não tem o aparelho (emuladores em Conexões, ou o principal com --OpenWigi:Device=Virtual). Aceita
 /// quadros e páginas, que o broker guarda para a prévia, e transforma o toque emulado em gestos com o
 /// mesmo reconhecedor e a mesma leitura a cada ~33 ms do aparelho real.
 /// </summary>

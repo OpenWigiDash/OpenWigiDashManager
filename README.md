@@ -24,9 +24,9 @@ no mesmo PC estão em [docs/instalador.md](docs/instalador.md).
 
 ## Sem o aparelho: WigiDash virtual
 
-Em **Ajustes > Aparelho ativo** dá para trocar o WigiDash de verdade (USB) por um **WigiDash virtual**.
-A tela dele aparece na prévia do manager ("Destacar prévia") e o mouse nela vira toque: clicar dá tap,
-segurar dá long-press e arrastar dá swipe. A troca vale na hora, sem reiniciar o serviço.
+Em **Conexões > Emuladores de WigiDash** dá para ligar **WigiDash virtuais** ao lado da do USB.
+A tela de cada um aparece espelhada numa janela, e o mouse nela vira toque: clicar dá tap,
+segurar dá long-press e arrastar dá swipe.
 
 Serve para experimentar o manager e os widgets sem ter o aparelho, para usar pelo RDP e para desenvolver.
 Detalhes em [docs/multiusuario.md](docs/multiusuario.md#sem-o-aparelho-wigidash-virtual).
@@ -121,7 +121,7 @@ Tudo funciona com o WigiDash virtual, inclusive gestos, troca de usuário e a pr
 
 - `scripts\Deploy-DevService.ps1 -Virtual` grava o virtual como aparelho do serviço de dev;
 - ou rode o serviço no console: `dotnet run --project src/OpenWigi.Service -- --OpenWigi:Device=Virtual`;
-- ou, com o serviço já rodando, troque em **Ajustes > Aparelho ativo**.
+- ou, com o serviço já rodando, ligue um emulador em **Conexões > Emuladores de WigiDash**.
 
 Depois abra a prévia no manager (ou `--preview`) e use o mouse como dedo. Para testar o instalador num
 Windows limpo, `scripts\Test-InstallerSandbox.ps1 -Build` instala no Windows Sandbox, liga o virtual lá

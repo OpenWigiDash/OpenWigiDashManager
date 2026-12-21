@@ -7,7 +7,7 @@ using OpenWigi.Service.Sessions;
 namespace OpenWigi.Service.Agents;
 
 /// <summary>
-/// Os dispositivos do serviço: o principal (o "Aparelho ativo", USB ou virtual, com o <see cref="SessionBroker"/> de
+/// Os dispositivos do serviço: o principal (a WigiDash do USB, ou a virtual com OpenWigi:Device=Virtual, com o <see cref="SessionBroker"/> de
 /// sempre) e os a mais: cada WigiDash a mais no USB e as virtuais a mais pedidas no manager. Cada dispositivo tem o
 /// seu broker, com a mesma regra de posse, a sua tela do serviço e a sua prévia. O agente fala com o principal sem
 /// envelope e com os outros por <see cref="ForDevice"/>; a <see cref="DeviceList"/> diz quais existem.

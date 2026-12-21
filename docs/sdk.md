@@ -283,8 +283,8 @@ O mesmo widget, com teste, está em `tests/OpenWigi.Sdk.Tests/ContractTests.cs`.
 
 ## Testar sem o aparelho
 
-Com **Ajustes > Aparelho ativo > WigiDash virtual** no manager, o widget roda como se o WigiDash estivesse
-ligado. A tela aparece na prévia, onde o mouse vira toque. Ver
+Com um emulador em **Conexões > Emuladores de WigiDash** no manager, o widget roda como se houvesse um WigiDash
+ligado. Para ver a tela, espelhe o emulador numa janela; o mouse nela vira toque. Ver
 [multiusuario.md](multiusuario.md#sem-o-aparelho-wigidash-virtual).
 
 ## Publicar no nuget.org
