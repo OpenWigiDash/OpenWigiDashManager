@@ -9,7 +9,7 @@ page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') er
 page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
 
 let failed = false;
-for (const route of ['/', '/widgets', '/ajustes']) {
+for (const route of ['/', '/widgets', '/configuracoes']) {
     await page.evaluate(r => { history.pushState({}, '', r); dispatchEvent(new PopStateEvent('popstate')); }, route);
     await page.waitForTimeout(2500);
     const banner = await page.locator('#blazor-error-ui').isVisible();

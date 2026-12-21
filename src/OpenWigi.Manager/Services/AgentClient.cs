@@ -438,7 +438,7 @@ public sealed class AgentClient : IAsyncDisposable
 
     private const string ReconnectingReason = "A conexão USB com o WigiDash caiu; o serviço está tentando de novo.";
 
-    private const string NoDeviceReason = "WigiDash desconectado. Sem o aparelho? Escolha o Emulador de WigiDash em Ajustes.";
+    private const string NoDeviceReason = "WigiDash desconectado. Sem o aparelho? Escolha o Emulador de WigiDash em Configurações.";
 
     private void Set(AgentStatus status, string reason)
     {

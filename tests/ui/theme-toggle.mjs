@@ -1,4 +1,4 @@
-// Alterna o tema em Ajustes e captura cada estado nas três telas, para achar mistura de claro e escuro.
+// Alterna o tema em Configurações e captura cada estado nas três telas, para achar mistura de claro e escuro.
 // Termina no mesmo tema em que começou. Uso: node theme-toggle.mjs <pasta-das-capturas>
 import { chromium } from 'playwright';
 
@@ -18,13 +18,13 @@ const colors = () => page.evaluate(() => ({
 }));
 
 const toggle = async () => {
-    await go('/ajustes');
+    await go('/configuracoes');
     await page.locator('.mud-switch', { hasText: 'Tema escuro' }).locator('input').click();
     await page.waitForTimeout(800);
 };
 
 for (const step of ['inicial', 'trocado', 'voltou']) {
-    for (const route of ['/', '/widgets', '/ajustes']) {
+    for (const route of ['/', '/widgets', '/configuracoes']) {
         await go(route);
         console.log(step, route, JSON.stringify(await colors()));
         await page.screenshot({ path: `${dir}/tema-${step}${route.replaceAll('/', '_') || '_'}.png` });

@@ -1,4 +1,4 @@
-// Confere o brilho mostrado em Ajustes e a tecla Delete no editor de widgets. Não muda nada:
+// Confere o brilho mostrado em Configurações e a tecla Delete no editor de widgets. Não muda nada:
 // a confirmação do Delete é CANCELADA. Uso: node brightness-and-delete-key.mjs <pasta-das-capturas>
 import { chromium } from 'playwright';
 
@@ -7,11 +7,11 @@ const browser = await chromium.connectOverCDP(`http://127.0.0.1:${process.env.OW
 const page = browser.contexts()[0].pages()[0];
 const go = path => page.evaluate(p => { history.pushState({}, '', p); dispatchEvent(new PopStateEvent('popstate')); }, path);
 
-await go('/ajustes');
+await go('/configuracoes');
 await page.waitForTimeout(1500);
 const brightness = await page.locator('.mud-slider input[type=range]').inputValue();
-console.log('brilho em Ajustes:', brightness);
-await page.screenshot({ path: `${dir}/ajustes-brilho.png` });
+console.log('brilho em Configurações:', brightness);
+await page.screenshot({ path: `${dir}/configuracoes-brilho.png` });
 
 await go('/widgets');
 await page.waitForTimeout(1500);

@@ -40,7 +40,7 @@ public static class ErrorReport
         try
         {
             MessageBox.Show($"{when}{Environment.NewLine}{Environment.NewLine}{error.Message}{details}",
-                "OpenWigiDash", MessageBoxButton.OK, MessageBoxImage.Error);
+                "OpenWigiDash Manager", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         catch (Exception)
         {
