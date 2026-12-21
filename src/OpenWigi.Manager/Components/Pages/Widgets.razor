@@ -574,10 +574,10 @@
             </nav>
         }
 
-        @if (_compact && (PagesVisible || PropsVisible))
+        @if (_compact && PagesVisible)
         {
-            @* Gaveta aberta no tablet: tocar fora fecha. *@
-            <div class="owd-wb-scrim" @onclick="CloseDrawers"></div>
+            @* Gaveta de páginas aberta no tablet: tocar fora fecha. Propriedades não é gaveta: fica ao lado do Canvas. *@
+            <div class="owd-wb-scrim" @onclick="() => _pagesDrawer = false"></div>
         }
     </div>
 
@@ -710,7 +710,6 @@
         if (_compact)
         {
             _pagesDrawer = !_pagesDrawer;
-            _propsDrawer = false;
         }
         else
             Settings.EditorPagesOpen = !Settings.EditorPagesOpen;
@@ -733,7 +732,8 @@
         _propsDrawer = false;
     }
 
-    // Clique num widget: seleciona. No tablet também abre a gaveta de propriedades, menos logo depois de arrastar.
+    // Clique num widget: seleciona. No tablet também abre o painel de propriedades (ao lado do Canvas, que encolhe),
+    // menos logo depois de arrastar.
     private bool _justDragged;
 
     private void SelectWidget(Guid instanceId)

@@ -1187,9 +1187,12 @@ html, body {
     left: 0;
 }
 
+/* Propriedades no tablet não cobre o Canvas: fica ao lado e o Canvas encolhe, para o widget selecionado
+   continuar à vista. Só Páginas é gaveta. */
 .owd-wb.compact .owd-wb-props {
-    right: 0;
-    width: min(420px, 90%);
+    position: static;
+    width: min(380px, 40%);
+    box-shadow: none;
 }
 
 .owd-wb-scrim {
