@@ -110,10 +110,12 @@
                    Class="owd-wb-add" OnClick="OpenAddWidget" title="Adicionar widget nesta página">
             <span class="owd-wb-add-text">Adicionar widget</span>
         </MudButton>
-        <MudTooltip Text="Destacar prévia: o aparelho numa janela à parte" Placement="Placement.Bottom">
+        @* Os dois últimos botões ficam na borda direita da janela: o balão abre à esquerda. Embaixo deles ele passava da
+           janela, a janela ganhava barra de rolagem, tudo encolhia, o balão mudava de lugar e a tela piscava sem parar. *@
+        <MudTooltip Text="Destacar prévia: o aparelho numa janela à parte" Placement="Placement.Left">
             <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" OnClick="Settings.RequestPreviewWindow" aria-label="Destacar prévia" />
         </MudTooltip>
-        <MudTooltip Text="@(PropsVisible ? "Esconder as propriedades" : "Mostrar as propriedades")" Placement="Placement.Bottom">
+        <MudTooltip Text="@(PropsVisible ? "Esconder as propriedades" : "Mostrar as propriedades")" Placement="Placement.Left">
             <MudIconButton Icon="@Icons.Material.Filled.ViewSidebar" Size="Size.Small" Class="@(PropsVisible ? "owd-wb-toggle on" : "owd-wb-toggle")"
                            OnClick="ToggleProps" aria-label="Painel de propriedades" aria-pressed="@(PropsVisible ? "true" : "false")" />
         </MudTooltip>
