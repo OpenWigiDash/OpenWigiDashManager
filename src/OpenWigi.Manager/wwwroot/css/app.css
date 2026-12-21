@@ -889,6 +889,7 @@ html, body {
     border: 1px solid var(--owd-wb-line);
     color: var(--mud-palette-text-primary);
     user-select: none;
+    cursor: pointer;
     transition: border-color 120ms ease;
 }
 
@@ -1056,12 +1057,19 @@ html, body {
     margin: 8px 12px 0;
 }
 
+/* Em "Caber" o Canvas sempre cabe, então a área não rola: com overflow auto, um arredondamento de meio pixel fazia
+   a barra de rolagem aparecer, o Canvas encolher, a barra sumir e o Canvas crescer de novo, sem parar (a tela
+   piscava). Só o "100%" rola. */
 .owd-wb-stage {
     flex: 1 1 auto;
     min-height: 0;
-    overflow: auto;
+    overflow: hidden;
     container-type: size;
     scrollbar-width: thin;
+}
+
+.owd-wb-canvas.actual .owd-wb-stage {
+    overflow: auto;
 }
 
 .owd-wb-stage-inner {
@@ -1076,7 +1084,7 @@ html, body {
 }
 
 .owd-wb-canvas .owd-canvas {
-    width: min(calc(100cqw - 32px), calc((100cqh - 32px) * var(--owd-aspect, 1016 / 592)));
+    width: min(calc(100cqw - 34px), calc((100cqh - 34px) * var(--owd-aspect, 1016 / 592)));
     flex: none;
 }
 
@@ -1187,9 +1195,12 @@ html, body {
     left: 0;
 }
 
+/* Propriedades no tablet não cobre o Canvas: fica ao lado e o Canvas encolhe, para o widget selecionado
+   continuar à vista. Só Páginas é gaveta. */
 .owd-wb.compact .owd-wb-props {
-    right: 0;
-    width: min(420px, 90%);
+    position: static;
+    width: min(380px, 40%);
+    box-shadow: none;
 }
 
 .owd-wb-scrim {

@@ -96,10 +96,14 @@
         <MudSwitch T="bool" Value="Settings.ShowWidgetNames" ValueChanged="v => Settings.ShowWidgetNames = v"
                    Color="Color.Primary" Size="Size.Small" Class="owd-wb-switch" title="Mostrar o nome de cada widget por cima da prévia">Nomes</MudSwitch>
         @* Caber: o Canvas inteiro na área livre. 100%: um pixel do aparelho por pixel da tela do PC (rola). *@
-        <MudButtonGroup Size="Size.Small" Variant="Variant.Outlined" Class="owd-wb-zoom">
-            <MudButton Color="@(_actualSize ? Color.Default : Color.Primary)" OnClick="() => _actualSize = false"
+        @* OverrideStyles desligado: senão o grupo impõe a mesma cor e o mesmo contorno aos dois botões, e não dá para ver
+           qual está valendo. O escolhido fica preenchido. *@
+        <MudButtonGroup OverrideStyles="false" Class="owd-wb-zoom" role="radiogroup" aria-label="Zoom do Canvas">
+            <MudButton Size="Size.Small" Variant="@(_actualSize ? Variant.Outlined : Variant.Filled)" Color="@(_actualSize ? Color.Default : Color.Primary)"
+                       OnClick="() => _actualSize = false" role="radio" aria-checked="@(_actualSize ? "false" : "true")"
                        title="O Canvas inteiro na área livre">Caber</MudButton>
-            <MudButton Color="@(_actualSize ? Color.Primary : Color.Default)" OnClick="() => _actualSize = true"
+            <MudButton Size="Size.Small" Variant="@(_actualSize ? Variant.Filled : Variant.Outlined)" Color="@(_actualSize ? Color.Primary : Color.Default)"
+                       OnClick="() => _actualSize = true" role="radio" aria-checked="@(_actualSize ? "true" : "false")"
                        title="Um pixel do aparelho por pixel desta tela">100%</MudButton>
         </MudButtonGroup>
         <MudButton StartIcon="@Icons.Material.Filled.Widgets" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
@@ -135,7 +139,9 @@
                         var index = i;
                         var thumb = Dashboard.Layout.Pages[index];
                         var drop = DropState(index);
-                        <div @key="thumb.Id" class="owd-page-card @(index == _page ? "selected" : "") @drop" data-page-index="@index">
+                        @* O cartão todo abre a página (não só a miniatura); os botões e o campo de renomear não. *@
+                        <div @key="thumb.Id" class="owd-page-card @(index == _page ? "selected" : "") @drop" data-page-index="@index"
+                             @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
                             @if (drop is "drop-ok" or "drop-bad")
                             {
                                 <div class="owd-page-drop-label">@(drop == "drop-ok" ? "Soltar para mover" : "Não cabe")</div>
@@ -146,7 +152,7 @@
                             </button>
                             <div class="owd-thumb-box">
                                 <div class="owd-thumb-grid" style="@ThumbGridStyle() @PageStyle(thumb)" role="button" tabindex="0"
-                                     @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
+                                     @onkeydown="e => PageCardKey(e, index)">
                                     @foreach (var w in thumb.Widgets)
                                     {
                                         <div @key="w.InstanceId" class="owd-thumb-widget"
@@ -163,10 +169,12 @@
                             <div class="owd-page-info">
                                 @if (_renamingPage == index)
                                 {
+                                    <div @onclick:stopPropagation="true">
                                     <MudTextField T="string" @bind-Value="_pageNameDraft" Immediate="true" AutoFocus="true" OnKeyDown="PageNameKey"
                                                   Error="@(_pageNameError is not null)" ErrorText="@_pageNameError"
                                                   Variant="Variant.Outlined" Margin="Margin.Dense" Class="owd-page-name-edit" />
-                                    <div class="owd-page-actions">
+                                    </div>
+                                    <div class="owd-page-actions" @onclick:stopPropagation="true">
                                         <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Primary" Size="Size.Small" OnClick="SaveRename" aria-label="Salvar nome" />
                                         <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="CancelRename" aria-label="Cancelar" />
                                     </div>
@@ -182,7 +190,7 @@
                                         }
                                     </div>
                                     <div class="owd-page-meta owd-muted">@(thumb.Widgets.Count == 1 ? "1 widget" : $"{thumb.Widgets.Count} widgets")</div>
-                                    <div class="owd-page-actions">
+                                    <div class="owd-page-actions" @onclick:stopPropagation="true">
                                         <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small"
                                                        OnClick="() => StartRename(index)" aria-label="@($"Renomear {thumb.Name}")" title="Renomear" />
                                         <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(index == 0)"
@@ -574,10 +582,10 @@
             </nav>
         }
 
-        @if (_compact && (PagesVisible || PropsVisible))
+        @if (_compact && PagesVisible)
         {
-            @* Gaveta aberta no tablet: tocar fora fecha. *@
-            <div class="owd-wb-scrim" @onclick="CloseDrawers"></div>
+            @* Gaveta de páginas aberta no tablet: tocar fora fecha. Propriedades não é gaveta: fica ao lado do Canvas. *@
+            <div class="owd-wb-scrim" @onclick="() => _pagesDrawer = false"></div>
         }
     </div>
 
@@ -710,7 +718,6 @@
         if (_compact)
         {
             _pagesDrawer = !_pagesDrawer;
-            _propsDrawer = false;
         }
         else
             Settings.EditorPagesOpen = !Settings.EditorPagesOpen;
@@ -733,7 +740,8 @@
         _propsDrawer = false;
     }
 
-    // Clique num widget: seleciona. No tablet também abre a gaveta de propriedades, menos logo depois de arrastar.
+    // Clique num widget: seleciona. No tablet também abre o painel de propriedades (ao lado do Canvas, que encolhe),
+    // menos logo depois de arrastar.
     private bool _justDragged;
 
     private void SelectWidget(Guid instanceId)
@@ -1366,6 +1374,10 @@
         }
         await InvokeAsync(StateHasChanged);
     }
+
+    // Enter ou espaço na miniatura (foco pelo teclado) abre a página, como o clique no cartão.
+    private Task PageCardKey(KeyboardEventArgs e, int index) =>
+        e.Key is "Enter" or " " ? SelectPage(index) : Task.CompletedTask;
 
     private async Task AddPage() =>
         await SelectPage(await Dashboard.AddPageAsync());
