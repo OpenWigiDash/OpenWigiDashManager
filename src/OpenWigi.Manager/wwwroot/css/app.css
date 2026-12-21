@@ -342,318 +342,11 @@ html, body {
     z-index: 1;
 }
 
-/* Carrossel de páginas: cartões com miniatura ao vivo, nome (renomear) e ações (mover, excluir). */
-.owd-pages-row {
-    display: flex;
-    align-items: stretch;
-    gap: 12px;
-}
-
-/* Uma linha só, que rola de lado (a roda do mouse também, por owd.wheelScrollsSideways): a altura do
-   carrossel não muda com o número de páginas. O "Nova página" fica fora dela, logo depois da última
-   miniatura, e sempre à vista. */
-.owd-pages {
-    flex: 0 1 auto;
-    min-width: 0;
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 12px;
-    padding: 8px 2px 6px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-}
-
-.owd-pages-row > .owd-page-add {
-    margin: 8px 2px 6px 0;
-}
-
-.owd-page-card {
-    /* Largura fixa: nem o campo de renomear estica o cartão. */
-    flex: 0 0 176px;
-    width: 176px;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 6px;
-    border-radius: 8px;
-    border: 1px solid var(--mud-palette-lines-default);
-    background: transparent;
-    color: var(--mud-palette-text-primary);
-    font: inherit;
-    transition: border-color 120ms ease;
-}
-
-/* Hover só clareia a borda: vermelho é só da selecionada, para nunca parecer que há duas. */
-.owd-page-card:hover:not(.selected) {
-    border-color: var(--mud-palette-text-secondary);
-}
-
-.owd-page-card.selected {
-    border-color: #e5243b;
-    box-shadow: 0 0 0 1px #e5243b;
-}
-
-/* Miniatura: cabe numa caixa de altura fixa (--owd-thumb-h) na proporção da tela do dispositivo
-   (GridCss.ThumbStyle decide se ela enche a largura ou a altura). Trilhas vazias nas pontas, como na .owd-grid:
-   a folga da borda é o próprio espaço de 1 px. */
-.owd-thumb-box {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: var(--owd-thumb-h, 94px);
-}
-
-.owd-thumb-grid {
-    display: grid;
-    grid-template-columns: 0 repeat(10, 1fr) 0;
-    grid-template-rows: 0 repeat(8, 1fr) 0;
-    gap: 1px;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    background: var(--owd-page-bg, #0e0f13);
-    container-type: inline-size;
-    --owd-px: calc(100cqw / 1016);
-    border-radius: 4px;
-    overflow: hidden;
-    cursor: pointer;
-}
-
-.owd-thumb-widget {
-    position: relative;
-    background: transparent;
-}
-
-.owd-page-add {
-    cursor: pointer;
-}
-
-.owd-page-add .owd-thumb-grid {
-    height: var(--owd-thumb-h, 94px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: 1px dashed var(--mud-palette-lines-default);
-    color: var(--mud-palette-text-secondary);
-}
-
-.owd-page-name {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 30px;
-    font-size: 0.85rem;
-    cursor: text;
-}
-
-.owd-page-pen {
-    margin-left: auto !important;
-    opacity: 0.6;
-}
-
-.owd-page-card:hover .owd-page-pen {
-    opacity: 1;
-}
-
-.owd-page-name-edit {
-    margin-top: 0 !important;
-}
-
-.owd-page-actions {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-}
-
 .owd-ellipsis {
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-/* Editor: Canvas e painel do widget lado a lado. A coluna do Canvas vai só até a largura que ele usa (a
-   altura livre vezes a proporção da tela do dispositivo, --owd-aspect, mais o respiro do papel) e o painel fica com o resto: em Full HD o Canvas é
-   limitado pela altura, e a largura que sobrava virava margem vazia em volta dele. O painel nunca fica
-   abaixo de 300 px. */
-.owd-editor {
-    --owd-canvas-min: 440px;
-    --owd-canvas-fit: max(var(--owd-canvas-height, 100vh - 480px), var(--owd-canvas-min));
-    display: grid;
-    grid-template-columns: minmax(0, calc(var(--owd-canvas-fit) * var(--owd-aspect, 1016 / 592) + 26px)) minmax(300px, 1fr);
-    gap: 16px;
-    align-items: start;
-}
-
-.owd-editor-main {
-    min-width: 0;
-}
-
-/* O painel não dá altura à linha: preso à célula (absolute), ele tem a altura do Canvas. Assim um plugin com
-   muitos campos rola dentro do painel em vez de empurrar o carrossel de páginas para baixo. */
-.owd-editor-side {
-    position: relative;
-    align-self: stretch;
-    min-width: 0;
-}
-
-.owd-side {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-}
-
-.owd-side-paper {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-}
-
-/* O miolo rola (no painel da página); no de um widget, só o conteúdo da aba (.owd-side-body-tabs). */
-.owd-side-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 12px;
-}
-
-/* Painel de um widget: o cabeçalho (ícone e nome) e as abas ficam parados, e só o conteúdo da aba rola.
-   Sem isso, num plugin com muitos campos o cabeçalho sumia ao rolar. */
-.owd-side-body-tabs {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    padding-bottom: 0;
-}
-
-.owd-side-body-tabs > * {
-    flex: none;
-}
-
-.owd-side-body-tabs > .owd-side-tabs {
-    flex: 1 1 auto;
-    min-height: 0;
-}
-
-.owd-side-tabs .mud-tabs-tabbar {
-    flex: none;
-}
-
-.owd-side-scroll {
-    flex: 1 1 0;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding-bottom: 12px;
-}
-
-/* Rodapé do painel: o Tirar sempre embaixo, alinhado com o fim do Canvas. */
-.owd-side-foot {
-    flex: none;
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    padding: 8px 12px;
-    border-top: 1px solid var(--mud-palette-lines-default);
-}
-
-/* Tela do plugin: o que ele fixar mais largo que o painel rola de lado em vez de vazar. */
-.owd-widget-settings {
-    max-width: 100%;
-    overflow-x: auto;
-}
-
-/* Canvas sem passar da altura da janela: assim o carrossel de páginas aparece sem rolar. A altura livre vem
-   de owd.fitCanvas, que mede o resto da tela; a conta fixa só vale até ele rodar. Mas nunca abaixo de
-   --owd-canvas-min: em Full HD com escala de 125% ou 150% sobra pouca altura, e tiles pequenos ficam
-   difíceis de ver e de pegar. Aí o Canvas fica do tamanho mínimo e rola dentro da sua janela
-   (.owd-canvas-viewport), com a altura que sobra: a tela não rola e o carrossel de páginas fica à vista. */
-.owd-canvas {
-    max-width: calc(var(--owd-canvas-fit) * var(--owd-aspect, 1016 / 592));
-    margin: 0 auto;
-}
-
-.owd-canvas-viewport {
-    max-height: max(var(--owd-canvas-height, 100vh - 480px), 160px);
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-width: thin;
-}
-
-/* Zoom "100%": um pixel do aparelho = um pixel da tela do PC; rola nos dois sentidos se não couber. */
-.owd-canvas-viewport.actual {
-    overflow: auto;
-}
-
-.owd-canvas-viewport.actual .owd-canvas {
-    max-width: none;
-    width: calc(var(--owd-screen-w, 1016) * 1px);
-}
-
-/* Janela estreita: o painel desce para baixo do Canvas, com altura própria (rola por dentro do mesmo jeito,
-   com o Tirar no rodapé), e o Canvas usa a largura toda. */
-@media (max-width: 959.98px) {
-    .owd-editor {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .owd-editor-side {
-        position: static;
-    }
-
-    .owd-side {
-        position: static;
-        max-height: 70vh;
-    }
-
-    .owd-canvas {
-        max-width: none;
-    }
-
-    .owd-canvas-viewport {
-        max-height: none;
-    }
-}
-
-/* Janela baixa (Full HD com escala de 125% ou mais): sai o texto de apresentação e as miniaturas das
-   páginas encolhem, para a altura ir para o Canvas. */
-@media (max-height: 899.98px) {
-    .owd-page-intro {
-        display: none;
-    }
-
-    .owd-pages-row {
-        --owd-thumb-h: 60px;
-    }
-
-    .owd-page-name {
-        min-height: 26px;
-    }
-
-    .owd-page-card {
-        flex-basis: 140px;
-        width: 140px;
-    }
-
-    /* Cabeçalho do painel do widget menor: ele fica parado, e a altura vai para as configurações. */
-    .owd-side-icon.owd-type-icon {
-        height: 56px;
-        min-width: 48px;
-    }
-}
-
-/* Aba clicada com o mouse não fica com o contorno de foco (ele continua para quem navega pelo teclado). */
-.owd-side-tabs .mud-tab:focus:not(:focus-visible) {
-    outline: none;
 }
 
 /* Explicação de como mexer na grade, no balão do "?" da barra do Canvas. */
@@ -666,22 +359,6 @@ html, body {
     max-width: 380px;
     white-space: normal;
     text-align: left;
-}
-
-/* Abas do painel do widget: o cabeçalho fica no topo enquanto o conteúdo rola. */
-.owd-side-tabs .mud-tabs-tabbar {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--mud-palette-surface);
-}
-
-/* As duas abas cabem no painel estreito, sem setas de rolar. */
-.owd-side-tabs .mud-tab {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 6px 8px;
-    text-transform: none;
 }
 
 /* Loja de plugins */
@@ -778,9 +455,9 @@ html, body {
 /* Ícone do tipo do widget: é a prévia do plugin, com texto dentro; grande o bastante para ler, na proporção dela. */
 .owd-side-icon.owd-type-icon {
     width: auto;
-    min-width: 72px;
+    min-width: 56px;
     max-width: 45%;
-    height: 96px;
+    height: 72px;
     border-radius: 8px;
     border: 1px solid var(--mud-palette-lines-default);
 }
@@ -916,10 +593,7 @@ html, body {
 .owd-page-drop-label {
     position: absolute;
     z-index: 2;
-    top: 6px;
-    left: 6px;
-    right: 6px;
-    height: 94px;
+    inset: 4px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -929,4 +603,645 @@ html, body {
     color: #fff;
     font-size: 0.8rem;
     font-weight: 600;
+}
+
+/* ===== Editor de widgets: bancada no estilo de uma IDE =====
+   A janela inteira, sem rolar: barra de ferramentas, corpo (Páginas | Canvas | Propriedades) e barra de status.
+   Cada painel rola por dentro. Em janela estreita (.compact) os painéis viram gavetas por cima do Canvas. */
+
+/* A tela do editor ocupa a altura da janela abaixo da barra do app (a densa). */
+.mud-main-content.owd-main-editor {
+    padding-top: calc(var(--mud-appbar-height) - var(--mud-appbar-height) / 4) !important;
+    height: 100vh;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+}
+
+.owd-workbench-host {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 !important;
+}
+
+.owd-wb {
+    --owd-pages-d: 232px;
+    --owd-props-d: 340px;
+    --owd-wb-line: var(--mud-palette-lines-default);
+    --owd-wb-accent: #e5243b;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+
+/* Telas largas: painéis mais largos por padrão (no QHD, o formulário do plugin cabe sem apertar). */
+@media (min-width: 1600px) {
+    .owd-wb { --owd-pages-d: 260px; --owd-props-d: 400px; }
+}
+
+@media (min-width: 2200px) {
+    .owd-wb { --owd-pages-d: 300px; --owd-props-d: 520px; }
+}
+
+.owd-wb-alert {
+    flex: none;
+    margin: 6px 8px 0;
+}
+
+.owd-wb-spacer {
+    flex: 1 1 auto;
+}
+
+/* Barra de ferramentas: uma linha. */
+.owd-wb-toolbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--owd-wb-line);
+    min-width: 0;
+}
+
+.owd-wb-toolbar > * {
+    flex: none;
+}
+
+.owd-wb-toolbar .owd-wb-title,
+.owd-wb-toolbar .owd-clipboard {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.owd-wb-toolbar .owd-wb-spacer {
+    flex: 1 1 0;
+}
+
+.owd-wb-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.owd-wb-page-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.owd-wb-grid-size {
+    font-size: 0.8rem;
+    flex: none;
+}
+
+.owd-wb-device {
+    width: 260px;
+    flex: 0 1 260px !important;
+    min-width: 140px;
+}
+
+.owd-wb-device .mud-input-control {
+    margin: 0;
+}
+
+.owd-wb-switch {
+    margin: 0 !important;
+}
+
+.owd-wb-switch .mud-switch {
+    margin-right: 0;
+}
+
+.owd-wb-toggle.on {
+    color: var(--owd-wb-accent) !important;
+}
+
+.owd-wb-zoom .mud-button-root {
+    text-transform: none;
+}
+
+.owd-wb-add {
+    text-transform: none;
+}
+
+/* Corpo: painéis e Canvas lado a lado. */
+.owd-wb-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+}
+
+.owd-wb-panel {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--mud-palette-surface);
+}
+
+.owd-wb-pages {
+    width: var(--owd-pages-w, var(--owd-pages-d));
+    border-right: 1px solid var(--owd-wb-line);
+}
+
+.owd-wb-props {
+    width: var(--owd-props-w, var(--owd-props-d));
+    border-left: 1px solid var(--owd-wb-line);
+}
+
+.owd-wb-panel-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 4px 0 12px;
+    border-bottom: 1px solid var(--owd-wb-line);
+}
+
+.owd-wb-panel-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--mud-palette-text-secondary);
+}
+
+/* Borda que se puxa para mudar a largura do painel. */
+.owd-wb-resizer {
+    flex: none;
+    width: 6px;
+    margin: 0 -3px;
+    position: relative;
+    z-index: 3;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.owd-wb-resizer:hover,
+.owd-wb.resizing-panel .owd-wb-resizer {
+    background: color-mix(in srgb, var(--owd-wb-accent) 45%, transparent);
+}
+
+.owd-wb.resizing-panel {
+    cursor: col-resize;
+    user-select: none;
+}
+
+/* Painel recolhido: coluna fina. */
+.owd-wb-rail {
+    flex: none;
+    width: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+    background: var(--mud-palette-surface);
+}
+
+.owd-wb-rail-pages {
+    border-right: 1px solid var(--owd-wb-line);
+}
+
+.owd-wb-rail-props {
+    border-left: 1px solid var(--owd-wb-line);
+}
+
+.owd-rail-page {
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--owd-wb-line);
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.owd-rail-page.selected {
+    border-color: var(--owd-wb-accent);
+    box-shadow: 0 0 0 1px var(--owd-wb-accent);
+}
+
+.owd-rail-page.drop-target { border-style: dashed; }
+.owd-rail-page.drop-ok { border-color: #3dd68c; background: rgba(61, 214, 140, 0.18); }
+.owd-rail-page.drop-bad { border-color: #ff6b57; background: rgba(255, 107, 87, 0.18); }
+
+.owd-rail-live {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #3dd68c;
+}
+
+.owd-rail-label {
+    writing-mode: vertical-rl;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-secondary);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 8px 0;
+    cursor: pointer;
+}
+
+/* Lista de páginas: uma coluna que rola. */
+.owd-pages {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    scrollbar-width: thin;
+}
+
+.owd-page-card {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 6px 6px 4px 2px;
+    border-radius: 8px;
+    border: 1px solid var(--owd-wb-line);
+    color: var(--mud-palette-text-primary);
+    user-select: none;
+    transition: border-color 120ms ease;
+}
+
+/* Hover só clareia a borda: vermelho é só da selecionada, para nunca parecer que há duas. */
+.owd-page-card:hover:not(.selected) {
+    border-color: var(--mud-palette-text-secondary);
+}
+
+.owd-page-card.selected {
+    border-color: var(--owd-wb-accent);
+    box-shadow: 0 0 0 1px var(--owd-wb-accent);
+}
+
+/* Alça de arrastar para mudar a ordem; no toque, só ela começa o arraste (o resto do cartão rola a lista). */
+.owd-page-grip {
+    flex: none;
+    align-self: center;
+    width: 18px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    touch-action: none;
+}
+
+.owd-pages.sorting,
+.owd-pages.sorting * {
+    cursor: grabbing !important;
+}
+
+.owd-page-card.sort-source {
+    opacity: 0.45;
+}
+
+.owd-page-card.sort-before::before,
+.owd-page-card.sort-after::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--owd-wb-accent);
+}
+
+.owd-page-card.sort-before::before { top: -5px; }
+.owd-page-card.sort-after::after { bottom: -5px; }
+
+/* Miniatura: caixa fixa na proporção 162:94 (GridCss.ThumbStyle decide se a tela enche a largura ou a altura). */
+.owd-thumb-box {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--owd-thumb-w, 104px);
+    height: var(--owd-thumb-h, 60px);
+}
+
+.owd-thumb-grid {
+    display: grid;
+    gap: 1px;
+    padding: 0;
+    border: 0;
+    background: var(--owd-page-bg, #0e0f13);
+    container-type: inline-size;
+    border-radius: 4px;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.owd-thumb-widget {
+    position: relative;
+    background: transparent;
+}
+
+.owd-page-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.owd-page-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    font-size: 0.85rem;
+    cursor: text;
+}
+
+.owd-page-number {
+    flex: none;
+    font-size: 0.7rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.owd-page-live {
+    flex: none;
+    color: #3dd68c;
+}
+
+.owd-page-meta {
+    font-size: 0.72rem;
+}
+
+.owd-page-name-edit {
+    margin-top: 0 !important;
+}
+
+.owd-page-actions {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    margin-left: -6px;
+}
+
+.owd-page-actions .mud-icon-button {
+    padding: 3px;
+}
+
+/* Os botões do cartão só aparecem forte no cartão sob o mouse ou no selecionado. */
+.owd-wb.wide .owd-page-card:not(:hover):not(.selected) .owd-page-actions {
+    opacity: 0.35;
+}
+
+.owd-page-new {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    border-radius: 8px;
+    border: 1px dashed var(--owd-wb-line);
+    background: transparent;
+    color: var(--mud-palette-text-secondary);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.owd-page-new:hover {
+    border-color: var(--mud-palette-text-secondary);
+    color: var(--mud-palette-text-primary);
+}
+
+/* Canvas: cabe inteiro na área do meio (Caber), sem passar da largura nem da altura. */
+.owd-wb-canvas {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--mud-palette-background);
+}
+
+.owd-wb-canvas-alert {
+    flex: none;
+    margin: 8px 12px 0;
+}
+
+.owd-wb-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    container-type: size;
+    scrollbar-width: thin;
+}
+
+.owd-wb-stage-inner {
+    min-width: 100%;
+    min-height: 100%;
+    width: max-content;
+    box-sizing: border-box;
+    padding: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.owd-wb-canvas .owd-canvas {
+    width: min(calc(100cqw - 32px), calc((100cqh - 32px) * var(--owd-aspect, 1016 / 592)));
+    flex: none;
+}
+
+/* "100%": um pixel do aparelho = um pixel da tela do PC; rola nos dois sentidos se não couber. */
+.owd-wb-canvas.actual .owd-canvas {
+    width: calc(var(--owd-screen-w, 1016) * 1px);
+}
+
+/* Propriedades: o miolo rola, o rodapé fica. */
+.owd-side-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 12px;
+    scrollbar-width: thin;
+}
+
+.owd-side-foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--owd-wb-line);
+}
+
+.owd-side-sections {
+    margin: 0 -12px;
+}
+
+.owd-side-sections .mud-expand-panel {
+    background: transparent;
+    border-top: 1px solid var(--owd-wb-line);
+    margin: 0 !important;
+    border-radius: 0 !important;
+}
+
+.owd-side-sections .mud-expand-panel-header {
+    padding: 8px 12px;
+    min-height: 40px;
+    font-weight: 600;
+}
+
+.owd-side-sections .mud-expand-panel-content {
+    padding: 4px 12px 16px;
+}
+
+/* Tela do plugin: o que ele fixar mais largo que o painel rola de lado em vez de vazar. */
+.owd-widget-settings {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+/* Barra de status. */
+.owd-wb-status {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 26px;
+    padding: 0 10px 0 0;
+    border-top: 1px solid var(--owd-wb-line);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.owd-wb-status > * {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.owd-wb-status .owd-wb-spacer {
+    flex: 1 1 0;
+}
+
+.owd-wb-status-device {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 10px;
+    background: var(--owd-wb-accent);
+    color: #fff;
+}
+
+.owd-wb-status-device .owd-muted {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.owd-wb-status-device .mud-icon-root {
+    font-size: 1rem;
+}
+
+/* ----- Janela estreita (tablet): gavetas por cima do Canvas e alvos de toque maiores ----- */
+.owd-wb.compact .owd-wb-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    width: min(340px, 85%);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.owd-wb.compact .owd-wb-pages {
+    left: 0;
+}
+
+.owd-wb.compact .owd-wb-props {
+    right: 0;
+    width: min(420px, 90%);
+}
+
+.owd-wb-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: rgba(0, 0, 0, 0.4);
+}
+
+.owd-wb.compact .owd-wb-toolbar {
+    min-height: 52px;
+    gap: 6px;
+}
+
+.owd-wb.compact .owd-wb-toolbar .mud-icon-button {
+    padding: 9px;
+}
+
+.owd-wb.compact .owd-wb-add-text {
+    display: none;
+}
+
+.owd-wb.compact .owd-wb-add .mud-button-icon-start {
+    margin: 0;
+}
+
+.owd-wb.compact .owd-wb-zoom .mud-button-root {
+    min-height: 36px;
+}
+
+.owd-wb.compact .owd-page-grip {
+    width: 28px;
+    height: 48px;
+}
+
+.owd-wb.compact .owd-page-actions .mud-icon-button {
+    padding: 8px;
+}
+
+.owd-wb.compact .owd-wb-status {
+    height: 30px;
+}
+
+.owd-wb.compact .owd-wb-status-grid {
+    display: none;
+}
+
+/* Janela muito estreita: some o que é só informação, ficam os botões. */
+@media (max-width: 959.98px) {
+    .owd-wb-grid-size,
+    .owd-wb-switch .mud-switch-label,
+    .owd-wb .owd-help {
+        display: none;
+    }
 }

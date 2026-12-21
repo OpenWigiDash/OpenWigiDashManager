@@ -9,7 +9,7 @@ const page = browser.contexts()[0].pages()[0];
 await page.evaluate(() => { history.pushState({}, '', '/'); dispatchEvent(new PopStateEvent('popstate')); });
 await page.waitForTimeout(1500);
 
-const cards = page.locator('.owd-page-card:not(.owd-page-add)');
+const cards = page.locator('.owd-page-card');
 const card = name => cards.filter({ has: page.locator('.owd-page-name', { hasText: name }) });
 const count = async name => card(name).locator('.owd-thumb-widget').count();
 const canvasWidgets = page.locator('.owd-canvas .owd-widget');
@@ -17,7 +17,7 @@ let failed = false;
 const check = (label, ok) => { console.log(ok ? 'ok  ' : 'FALHOU', label); failed ||= !ok; };
 
 async function newPage(name) {
-    await page.locator('.owd-page-add').click();
+    await page.locator('.owd-page-new').click();
     await page.waitForTimeout(1000);
     await cards.last().locator('.owd-page-name').dblclick();
     await cards.last().locator('.owd-page-name-edit input').fill(name);

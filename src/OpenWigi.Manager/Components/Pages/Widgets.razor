@@ -10,66 +10,23 @@
 @inject IDialogService Dialogs
 @inject PluginStore Store
 
-<MudStack Spacing="3">
-    <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-        <div class="flex-grow-1">
-            <MudText Typo="Typo.h5">Widgets e páginas</MudText>
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="owd-page-intro">
-                @($"Monte cada página na grade deste dispositivo ({Grid.Columns} colunas por {Grid.Rows} linhas).") Arraste um widget para movê-lo; selecione para configurar ou tirar.
-            </MudText>
-        </div>
-        <MudButton StartIcon="@Icons.Material.Filled.OpenInNew" Variant="Variant.Outlined" OnClick="Settings.RequestPreviewWindow">
-            Destacar prévia
-        </MudButton>
-    </MudStack>
+@* Bancada no estilo de uma IDE: barra de ferramentas de uma linha, Páginas à esquerda, Canvas no meio, Propriedades à
+   direita e barra de status embaixo. Os painéis recolhem (viram uma coluna fina) e a largura deles se puxa pela borda.
+   Em janela estreita (o Surface com escala de 200%, a 1368 px) eles viram gavetas por cima do Canvas, e o Canvas fica
+   com a janela toda. Cada parte rola por dentro: a tela nunca rola. *@
+<div class="owd-wb @(_compact ? "compact" : "wide") @(PagesVisible ? "pages-open" : "") @(PropsVisible ? "props-open" : "")"
+     style="@WorkbenchStyle()" @ref="_workbench">
 
-    @if (Agent.DeviceViews.Count(d => d.HasDashboard) > 1)
-    {
-        @* Vários dispositivos: o editor mostra o perfil de um por vez. *@
-        <MudSelect T="string" Label="Dispositivo" Value="Agent.EditingKey" ValueChanged="SelectDevice"
-                   Variant="Variant.Outlined" Dense="true" Style="max-width: 420px">
-            @foreach (var device in Agent.DeviceViews.Where(d => d.HasDashboard))
-            {
-                <MudSelectItem Value="device.Entry.Key">
-                    @DeviceOption(device)
-                </MudSelectItem>
-            }
-        </MudSelect>
-    }
-
-    @* O que era o Painel: estado do aparelho e da tela, numa faixa compacta. *@
-    <MudPaper Class="px-3 py-2" Outlined="true">
-        <MudGrid Spacing="1">
-            <MudItem xs="12" sm="4" Class="owd-ellipsis">
-                <MudText Typo="Typo.body2" Class="owd-ellipsis">
-                    <span class="owd-muted">Aparelho </span>@DeviceLabel
-                    @if (Agent.Device is { Connected: true, Kind: DeviceKind.Usb })
-                    {
-                        <span class="owd-muted" title="Firmware @Agent.Device.Firmware"> · @Agent.Device.Firmware</span>
-                    }
-                </MudText>
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudText Typo="Typo.body2" Class="owd-ellipsis"><span class="owd-muted">Tela </span>@Agent.Reason</MudText>
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudText Typo="Typo.body2" Class="owd-ellipsis">
-                    <span class="owd-muted">No aparelho </span>Página @(Dashboard.CurrentPage + 1) de @Dashboard.Layout.Pages.Count
-                    — @Dashboard.Layout.Pages.ElementAtOrDefault(Dashboard.CurrentPage)?.Name
-                </MudText>
-            </MudItem>
-        </MudGrid>
-    </MudPaper>
     @foreach (var (plugin, reason) in Store.BlockedInstalled)
     {
-        <MudAlert Severity="Severity.Error" Dense="true">
+        <MudAlert Severity="Severity.Error" Dense="true" Class="owd-wb-alert">
             @(plugin.PackageId) @(plugin.Version) foi bloqueada pelos mantenedores: @reason
             <MudLink Href="/loja" Class="ml-1">Atualizar ou remover na Loja</MudLink>
         </MudAlert>
     }
     @if (Store.RestartNeeded)
     {
-        <MudAlert Severity="Severity.Warning" Dense="true">
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="owd-wb-alert">
             <div class="d-flex align-center flex-wrap gap-3">
                 <span>As mudanças nos plugins valem quando o manager reabrir.</span>
                 <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small" OnClick="Store.RequestRestart">Reiniciar agora</MudButton>
@@ -78,203 +35,353 @@
     }
     @if (Dashboard.PluginErrors.Count > 0)
     {
-        <MudAlert Severity="Severity.Warning" Dense="true">
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="owd-wb-alert">
             @Dashboard.PluginErrors.Count plugin(s) não carregaram:
             @string.Join("; ", Dashboard.PluginErrors.Select(e => $"{System.IO.Path.GetFileName(e.PluginDirectory)}: {e.Reason}"))
         </MudAlert>
     }
 
-    @* Canvas e painel do widget lado a lado. O painel tem a altura do Canvas e rola por dentro (owd-editor-side),
-       então um plugin com muitos campos não empurra o carrossel de páginas para baixo. *@
-    <div class="owd-editor" style="@GridCss.AspectStyle(Grid)">
-        <div class="owd-editor-main">
-            <MudPaper Class="pa-3" Outlined="true">
-                @* Barra do Canvas: a página que está nele, nomes por cima da prévia e o "Adicionar widget". *@
-                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2" Class="mb-2">
-                    <MudText Typo="Typo.h6" Class="flex-grow-1 owd-ellipsis">@CurrentPage?.Name</MudText>
-                    @if (ClipPlacement is { } clipped && _clipboard is { } clip)
-                    {
-                        @* O que foi copiado ou recortado: troque de página e cole aqui (ou Ctrl+V). Apagado = não cabe nesta página. *@
-                        var pasteAt = PastePlace(clipped, clip, null);
-                        <div class="owd-clipboard" title="@(pasteAt is null ? $"Não cabe nesta página: falta um espaço livre de {clipped.Size}" : "Colar nesta página (Ctrl+V)")">
-                            <MudIcon Icon="@(clip.Mode == ClipMode.Cut ? Icons.Material.Filled.ContentCut : Icons.Material.Filled.ContentCopy)" Size="Size.Small" />
-                            <span class="owd-ellipsis">@(clip.Mode == ClipMode.Cut ? "Recortado" : "Copiado"): @Dashboard.DisplayNameOf(clipped.InstanceId) (@clipped.Size)</span>
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ContentPaste"
-                                       Disabled="@(pasteAt is null)" OnClick="() => Paste(null)">@(pasteAt is null ? "Não cabe aqui" : "Colar")</MudButton>
-                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="ClearClipboard" aria-label="Esquecer o que foi copiado" />
-                        </div>
-                    }
-                    @* A explicação de como mexer na grade fica num balão: em texto corrido, embaixo do Canvas, ela
-                       tirava duas linhas de altura dele, o que pesa em Full HD. *@
-                    <MudTooltip Placement="Placement.Bottom" Arrow="true" RootClass="owd-help">
-                        <ChildContent>
-                            <MudIcon Icon="@Icons.Material.Outlined.HelpOutline" Size="Size.Small" Color="Color.Secondary" aria-label="Como mexer na grade" />
-                        </ChildContent>
-                        <TooltipContent>
-                            <div class="owd-help-text">
-                                Arraste um widget para outra posição (em cima de outro do mesmo tamanho, os dois trocam de lugar),
-                                ou puxe o canto inferior direito para mudar o tamanho:
-                                a área verde mostra como ele fica (vermelha = não cabe ou o widget não tem esse tamanho).
-                                Arraste até uma página do rodapé para levá-lo para lá. Com o botão direito: duplicar, copiar, recortar e mover para outra página.
-                            </div>
-                        </TooltipContent>
-                    </MudTooltip>
-                    <MudSwitch T="bool" Value="Settings.ShowWidgetNames" ValueChanged="v => Settings.ShowWidgetNames = v"
-                               Color="Color.Primary" Size="Size.Small">Mostrar nomes</MudSwitch>
-                    @* Caber: o Canvas inteiro na área livre. 100%: um pixel do aparelho por pixel da tela do PC (rola). *@
-                    <MudButtonGroup Size="Size.Small" Variant="Variant.Outlined">
-                        <MudButton Color="@(_actualSize ? Color.Default : Color.Primary)" OnClick="() => _actualSize = false"
-                                   title="O Canvas inteiro na área livre">Caber</MudButton>
-                        <MudButton Color="@(_actualSize ? Color.Primary : Color.Default)" OnClick="() => _actualSize = true"
-                                   title="Um pixel do aparelho por pixel desta tela">100%</MudButton>
-                    </MudButtonGroup>
-                    <MudButton StartIcon="@Icons.Material.Filled.Widgets" Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAddWidget">
-                        Adicionar widget
-                    </MudButton>
-                </MudStack>
-                @* Arrastar com eventos de ponteiro, não com o drag and drop do HTML: o WebView2 do WPF (controle
-                   de composição) não entrega o arrastar nativo do Windows, e por RDP ele simplesmente não acontece. *@
-                @* Janela do Canvas: quando a altura livre fica abaixo do mínimo do Canvas, ele rola aqui dentro, e
-                   não a tela: o carrossel de páginas fica sempre à vista. *@
-                @if (SmallCellWarning() is { } small)
+    @* Barra de ferramentas: uma linha só. Era o título, o texto de apresentação, a caixa Dispositivo, a faixa de estado e a
+       barra do Canvas, um embaixo do outro, e era isso que tirava a altura do Canvas no tablet. *@
+    <div class="owd-wb-toolbar">
+        <MudTooltip Text="@(PagesVisible ? "Esconder as páginas" : "Mostrar as páginas")" Placement="Placement.Bottom">
+            <MudIconButton Icon="@Icons.Material.Filled.ViewSidebar" Size="Size.Small" Class="@(PagesVisible ? "owd-wb-toggle on" : "owd-wb-toggle")"
+                           Style="transform: scaleX(-1)" OnClick="TogglePages" aria-label="Painel de páginas" aria-pressed="@(PagesVisible ? "true" : "false")" />
+        </MudTooltip>
+        @if (Agent.DeviceViews.Count(d => d.HasDashboard) > 1)
+        {
+            @* Vários dispositivos: o editor mostra o perfil de um por vez. *@
+            <MudSelect T="string" Value="Agent.EditingKey" ValueChanged="SelectDevice" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Dense="true" Class="owd-wb-device" aria-label="Dispositivo">
+                @foreach (var device in Agent.DeviceViews.Where(d => d.HasDashboard))
                 {
-                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@small</MudAlert>
+                    <MudSelectItem Value="device.Entry.Key">
+                        @DeviceOption(device)
+                    </MudSelectItem>
                 }
-                <div class="owd-canvas-viewport @(_actualSize ? "actual" : "")">
-                <div class="owd-grid owd-canvas @(_dragging is null ? "" : "dragging") @(_resizing is null ? "" : "resizing")" @ref="_grid"
-                     style="@GridStyle() @PageStyle(CurrentPage)"
-                     @onpointermove="Move" @onpointerup="Release" @onpointerleave="Cancel" @onpointercancel="Cancel"
-                     @oncontextmenu="OpenCanvasMenu" @oncontextmenu:preventDefault="true">
-                    @foreach (var cell in FreeCells())
-                    {
-                        <div class="owd-cell-empty" style="grid-column: @(cell.Column + 2); grid-row: @(cell.Row + 2)"></div>
-                    }
-                    @foreach (var placement in CurrentPage?.Widgets ?? [])
-                    {
-                        var p = placement;
-                        <div @key="p.InstanceId" class="owd-widget @(p.InstanceId == _selected ? "selected" : "") @(p.InstanceId == _dragging?.InstanceId ? "ghost" : "") @(_clipboard is { Mode: ClipMode.Cut } cut && cut.InstanceId == p.InstanceId ? "cut" : "")"
-                             style="grid-column: @(p.Column + 2) / span @p.Size.Columns; grid-row: @(p.Row + 2) / span @p.Size.Rows; @TileStyle(p, CurrentPage)"
-                             @onpointerdown="e => Press(p, e)"
-                             @onclick="() => _selected = p.InstanceId"
-                             @oncontextmenu="e => OpenWidgetMenu(p, e)" @oncontextmenu:preventDefault="true" @oncontextmenu:stopPropagation="true">
-                            @* O tile mostra o que o widget desenha, com a moldura da página, como vai aparecer no aparelho. *@
-                            <div class="owd-tile"><WidgetLiveFrame Dashboard="Dashboard" InstanceId="p.InstanceId" /></div>
-                            @if (Dashboard.ProblemOf(p.InstanceId) is { } problem)
-                            {
-                                @* Sem isso o tile fica vazio, e não dá para saber que o plugin saiu ou não funciona nesta versão.
-                                   Fica à vista mesmo com "Mostrar nomes" desligado. *@
-                                <WidgetProblemBadge Problem="problem" Placement="p" />
-                            }
-                            else
-                            {
-                                <div class="owd-widget-label @(Settings.ShowWidgetNames ? "" : "hidden")">
-                                    <MudText Typo="Typo.subtitle2">@Dashboard.DisplayNameOf(p.InstanceId)</MudText>
-                                    <MudText Typo="Typo.caption" Class="owd-widget-caption">@(p.Name is { Length: > 0 } && Dashboard.NameOf(p.InstanceId) is { } type && type != p.Name ? $"{type} · {p.Size}" : p.Size.ToString())</MudText>
-                                </div>
-                            }
-                            @if (SizesOf(p.WidgetId).Count > 1)
-                            {
-                                @* Alça do canto: puxar redimensiona, como uma janela. *@
-                                <div class="owd-resize" title="Arraste para mudar o tamanho"
-                                     @onpointerdown="e => StartResize(p, e)" @onpointerdown:stopPropagation="true"
-                                     @onclick:stopPropagation="true"></div>
-                            }
-                        </div>
-                    }
-    
-                    @if (_resizing is { } resized && _resizeTo is { } newSize)
-                    {
-                        <div class="owd-drop @(ResizeAllowed(resized, newSize) ? "ok" : "bad")"
-                             style="grid-column: @(resized.Column + 2) / span @newSize.Columns; grid-row: @(resized.Row + 2) / span @newSize.Rows">
-                            <span class="owd-drop-label">@newSize</span>
-                        </div>
-                    }
-    
-                    @if (_dragging is { } dragged)
-                    {
-                        if (_hover is { } over && !Fits(dragged, over) && SwapTarget(dragged, over) is { } other)
-                        {
-                            @* Em cima de outro do mesmo tamanho: os dois trocam de lugar. *@
-                            <div class="owd-drop ok"
-                                 style="grid-column: @(other.Column + 2) / span @dragged.Size.Columns; grid-row: @(other.Row + 2) / span @dragged.Size.Rows">
-                                <span class="owd-drop-label">Trocar</span>
-                            </div>
-                        }
-                        else if (_hover is { } target)
-                        {
-                            var c = Math.Clamp(target.Column, 0, Grid.Columns - dragged.Size.Columns);
-                            var r = Math.Clamp(target.Row, 0, Grid.Rows - dragged.Size.Rows);
-                            <div class="owd-drop @(Fits(dragged, target) ? "ok" : "bad")"
-                                 style="grid-column: @(c + 2) / span @dragged.Size.Columns; grid-row: @(r + 2) / span @dragged.Size.Rows"></div>
-                        }
-                    }
+            </MudSelect>
+        }
+        <div class="owd-wb-title owd-ellipsis" title="@CurrentPage?.Name">
+            <span class="owd-wb-page-name">@CurrentPage?.Name</span>
+            <span class="owd-muted owd-wb-grid-size">@Grid.Columns × @Grid.Rows</span>
+        </div>
+        @if (ClipPlacement is { } clipped && _clipboard is { } clip)
+        {
+            @* O que foi copiado ou recortado: troque de página e cole aqui (ou Ctrl+V). Apagado = não cabe nesta página. *@
+            var pasteAt = PastePlace(clipped, clip, null);
+            <div class="owd-clipboard" title="@(pasteAt is null ? $"Não cabe nesta página: falta um espaço livre de {clipped.Size}" : "Colar nesta página (Ctrl+V)")">
+                <MudIcon Icon="@(clip.Mode == ClipMode.Cut ? Icons.Material.Filled.ContentCut : Icons.Material.Filled.ContentCopy)" Size="Size.Small" />
+                <span class="owd-ellipsis">@(clip.Mode == ClipMode.Cut ? "Recortado" : "Copiado"): @Dashboard.DisplayNameOf(clipped.InstanceId) (@clipped.Size)</span>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ContentPaste"
+                           Disabled="@(pasteAt is null)" OnClick="() => Paste(null)">@(pasteAt is null ? "Não cabe aqui" : "Colar")</MudButton>
+                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="ClearClipboard" aria-label="Esquecer o que foi copiado" />
+            </div>
+        }
+        <div class="owd-wb-spacer"></div>
+        @* A explicação de como mexer na grade fica num balão. *@
+        <MudTooltip Placement="Placement.Bottom" Arrow="true" RootClass="owd-help">
+            <ChildContent>
+                <MudIcon Icon="@Icons.Material.Outlined.HelpOutline" Size="Size.Small" Color="Color.Secondary" aria-label="Como mexer na grade" />
+            </ChildContent>
+            <TooltipContent>
+                <div class="owd-help-text">
+                    Arraste um widget para outra posição (em cima de outro do mesmo tamanho, os dois trocam de lugar),
+                    ou puxe o canto inferior direito para mudar o tamanho:
+                    a área verde mostra como ele fica (vermelha = não cabe ou o widget não tem esse tamanho).
+                    Arraste até uma página do painel Páginas para levá-lo para lá. Com o botão direito: duplicar, copiar, recortar e mover para outra página.
+                    No painel Páginas, arraste pela alça para mudar a ordem.
                 </div>
+            </TooltipContent>
+        </MudTooltip>
+        <MudSwitch T="bool" Value="Settings.ShowWidgetNames" ValueChanged="v => Settings.ShowWidgetNames = v"
+                   Color="Color.Primary" Size="Size.Small" Class="owd-wb-switch" title="Mostrar o nome de cada widget por cima da prévia">Nomes</MudSwitch>
+        @* Caber: o Canvas inteiro na área livre. 100%: um pixel do aparelho por pixel da tela do PC (rola). *@
+        <MudButtonGroup Size="Size.Small" Variant="Variant.Outlined" Class="owd-wb-zoom">
+            <MudButton Color="@(_actualSize ? Color.Default : Color.Primary)" OnClick="() => _actualSize = false"
+                       title="O Canvas inteiro na área livre">Caber</MudButton>
+            <MudButton Color="@(_actualSize ? Color.Primary : Color.Default)" OnClick="() => _actualSize = true"
+                       title="Um pixel do aparelho por pixel desta tela">100%</MudButton>
+        </MudButtonGroup>
+        <MudButton StartIcon="@Icons.Material.Filled.Widgets" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   Class="owd-wb-add" OnClick="OpenAddWidget" title="Adicionar widget nesta página">
+            <span class="owd-wb-add-text">Adicionar widget</span>
+        </MudButton>
+        <MudTooltip Text="Destacar prévia: o aparelho numa janela à parte" Placement="Placement.Bottom">
+            <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" OnClick="Settings.RequestPreviewWindow" aria-label="Destacar prévia" />
+        </MudTooltip>
+        <MudTooltip Text="@(PropsVisible ? "Esconder as propriedades" : "Mostrar as propriedades")" Placement="Placement.Bottom">
+            <MudIconButton Icon="@Icons.Material.Filled.ViewSidebar" Size="Size.Small" Class="@(PropsVisible ? "owd-wb-toggle on" : "owd-wb-toggle")"
+                           OnClick="ToggleProps" aria-label="Painel de propriedades" aria-pressed="@(PropsVisible ? "true" : "false")" />
+        </MudTooltip>
+    </div>
+
+    <div class="owd-wb-body">
+        @if (PagesVisible)
+        {
+            @* Páginas: miniaturas ao vivo em coluna. Arrastar pela alça (ou pelo cartão, com o mouse) muda a ordem; as
+               setas fazem o mesmo pelo teclado. Durante o arraste de um widget, cada cartão é um lugar para soltar. *@
+            <aside class="owd-wb-panel owd-wb-pages" data-panel="pages">
+                <div class="owd-wb-panel-head">
+                    <span class="owd-wb-panel-title">Páginas</span>
+                    <span class="owd-muted">@Dashboard.Layout.Pages.Count</span>
+                    <div class="owd-wb-spacer"></div>
+                    <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" OnClick="AddPage" aria-label="Nova página" title="Nova página" />
+                    <MudIconButton Icon="@(_compact ? Icons.Material.Filled.Close : Icons.Material.Filled.ChevronLeft)" Size="Size.Small"
+                                   OnClick="TogglePages" aria-label="Esconder as páginas" title="Esconder as páginas" />
                 </div>
-                @* Menu de contexto (botão direito): no widget, as ações dele; no espaço vazio, colar ali. *@
-                <MudMenu @ref="_menu" PositionAtCursor="true" Dense="true" Class="owd-context-anchor">
-                    <ActivatorContent></ActivatorContent>
-                    <ChildContent>
-                        @if (_menuFor is { } target)
-                        {
-                            var installed = IsInstalled(target);
-                            <MudMenuItem Icon="@Icons.Material.Filled.AddToPhotos" Disabled="@(!installed)" OnClick="() => Duplicate(target)">
-                                <div class="owd-menu-row"><span>Duplicar</span><span class="owd-shortcut">Ctrl+D</span></div>
-                            </MudMenuItem>
-                            <MudMenuItem Icon="@Icons.Material.Filled.ContentCopy" Disabled="@(!installed)" OnClick="() => SetClipboard(target, ClipMode.Copy)">
-                                <div class="owd-menu-row"><span>Copiar</span><span class="owd-shortcut">Ctrl+C</span></div>
-                            </MudMenuItem>
-                            <MudMenuItem Icon="@Icons.Material.Filled.ContentCut" OnClick="() => SetClipboard(target, ClipMode.Cut)">
-                                <div class="owd-menu-row"><span>Recortar</span><span class="owd-shortcut">Ctrl+X</span></div>
-                            </MudMenuItem>
-                            <MudMenu Label="Mover para página" StartIcon="@Icons.Material.Filled.DriveFileMove" Disabled="@(Dashboard.Layout.Pages.Count < 2)" Dense="true">
-                                @for (var i = 0; i < Dashboard.Layout.Pages.Count; i++)
-                                {
-                                    var index = i;
-                                    if (index == _page)
-                                        continue;
-                                    var fits = PlaceOnPage(target, index) is not null;
-                                    <MudMenuItem Disabled="@(!fits)" OnClick="() => MoveToPage(target, index)">
-                                        <div class="owd-menu-row"><span class="owd-ellipsis">@Dashboard.Layout.Pages[index].Name</span>
-                                            @if (!fits)
+                <div class="owd-pages" data-page-sort data-page-scroll @ref="_pagesList">
+                    @for (var i = 0; i < Dashboard.Layout.Pages.Count; i++)
+                    {
+                        var index = i;
+                        var thumb = Dashboard.Layout.Pages[index];
+                        var drop = DropState(index);
+                        <div @key="thumb.Id" class="owd-page-card @(index == _page ? "selected" : "") @drop" data-page-index="@index">
+                            @if (drop is "drop-ok" or "drop-bad")
+                            {
+                                <div class="owd-page-drop-label">@(drop == "drop-ok" ? "Soltar para mover" : "Não cabe")</div>
+                            }
+                            <button type="button" class="owd-page-grip" data-page-grip title="Arraste para mudar a ordem"
+                                    aria-label="@($"Mudar a ordem de {thumb.Name}")">
+                                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Size="Size.Small" />
+                            </button>
+                            <div class="owd-thumb-box">
+                                <div class="owd-thumb-grid" style="@ThumbGridStyle() @PageStyle(thumb)" role="button" tabindex="0"
+                                     @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
+                                    @foreach (var w in thumb.Widgets)
+                                    {
+                                        <div @key="w.InstanceId" class="owd-thumb-widget"
+                                             style="grid-column: @(w.Column + 2) / span @w.Size.Columns; grid-row: @(w.Row + 2) / span @w.Size.Rows; @TileStyle(w, thumb)">
+                                            <div class="owd-tile"><WidgetLiveFrame Dashboard="Dashboard" InstanceId="w.InstanceId" MaxPerSecond="1" /></div>
+                                            @if (Dashboard.ProblemOf(w.InstanceId) is { } thumbProblem)
                                             {
-                                                <span class="owd-shortcut">não cabe</span>
+                                                <WidgetProblemBadge Problem="thumbProblem" Placement="w" Mini="true" />
                                             }
                                         </div>
-                                    </MudMenuItem>
+                                    }
+                                </div>
+                            </div>
+                            <div class="owd-page-info">
+                                @if (_renamingPage == index)
+                                {
+                                    <MudTextField T="string" @bind-Value="_pageNameDraft" Immediate="true" AutoFocus="true" OnKeyDown="PageNameKey"
+                                                  Error="@(_pageNameError is not null)" ErrorText="@_pageNameError"
+                                                  Variant="Variant.Outlined" Margin="Margin.Dense" Class="owd-page-name-edit" />
+                                    <div class="owd-page-actions">
+                                        <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Primary" Size="Size.Small" OnClick="SaveRename" aria-label="Salvar nome" />
+                                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="CancelRename" aria-label="Cancelar" />
+                                    </div>
                                 }
-                            </MudMenu>
-                            <MudDivider Class="my-1" />
-                            <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="() => Remove(target.InstanceId)">
-                                <div class="owd-menu-row"><span>Tirar</span><span class="owd-shortcut">Del</span></div>
-                            </MudMenuItem>
-                        }
-                        else
+                                else
+                                {
+                                    <div class="owd-page-name" title="Duplo clique para renomear" @ondblclick="() => StartRename(index)">
+                                        <span class="owd-page-number">@(index + 1)</span>
+                                        <span class="owd-ellipsis">@thumb.Name</span>
+                                        @if (index == Dashboard.CurrentPage)
+                                        {
+                                            <MudIcon Icon="@Icons.Material.Filled.Monitor" Size="Size.Small" Class="owd-page-live" title="No aparelho agora" />
+                                        }
+                                    </div>
+                                    <div class="owd-page-meta owd-muted">@(thumb.Widgets.Count == 1 ? "1 widget" : $"{thumb.Widgets.Count} widgets")</div>
+                                    <div class="owd-page-actions">
+                                        <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small"
+                                                       OnClick="() => StartRename(index)" aria-label="@($"Renomear {thumb.Name}")" title="Renomear" />
+                                        <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(index == 0)"
+                                                       OnClick="() => MovePage(index, -1)" aria-label="@($"Subir {thumb.Name}")" title="Subir" />
+                                        <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Disabled="@(index == Dashboard.Layout.Pages.Count - 1)"
+                                                       OnClick="() => MovePage(index, 1)" aria-label="@($"Descer {thumb.Name}")" title="Descer" />
+                                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Size="Size.Small"
+                                                       Disabled="@(Dashboard.Layout.Pages.Count < 2)"
+                                                       OnClick="() => RemovePage(index)" aria-label="@($"Excluir {thumb.Name}")" title="Excluir" />
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <button type="button" class="owd-page-new" @onclick="AddPage">
+                        <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /> Nova página
+                    </button>
+                </div>
+            </aside>
+            @if (!_compact)
+            {
+                <div class="owd-wb-resizer" data-resize="pages" title="Arraste para mudar a largura (duplo clique volta ao padrão)"></div>
+            }
+        }
+        else if (!_compact)
+        {
+            @* Painel recolhido: uma coluna fina com o número de cada página. Também recebe o widget arrastado. *@
+            <nav class="owd-wb-rail owd-wb-rail-pages" data-page-scroll aria-label="Páginas">
+                <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" OnClick="TogglePages" aria-label="Mostrar as páginas" title="Mostrar as páginas" />
+                @for (var i = 0; i < Dashboard.Layout.Pages.Count; i++)
+                {
+                    var index = i;
+                    var railPage = Dashboard.Layout.Pages[index];
+                    <button @key="railPage.Id" type="button" class="owd-rail-page @(index == _page ? "selected" : "") @DropState(index)" data-page-index="@index"
+                            title="@railPage.Name" @onclick="() => SelectPage(index)">
+                        @(index + 1)
+                        @if (index == Dashboard.CurrentPage)
                         {
-                            var pasteHere = ClipPlacement is { } source && _clipboard is { } clip && PastePlace(source, clip, _menuCell) is not null;
-                            <MudMenuItem Icon="@Icons.Material.Filled.ContentPaste" Disabled="@(!pasteHere)" OnClick="() => Paste(_menuCell)">
-                                <div class="owd-menu-row"><span>@(ClipPlacement is null ? "Colar (nada copiado)" : pasteHere ? "Colar aqui" : "Colar aqui (não cabe)")</span><span class="owd-shortcut">Ctrl+V</span></div>
-                            </MudMenuItem>
-                            <MudMenuItem Icon="@Icons.Material.Filled.Widgets" OnClick="OpenAddWidget">Adicionar widget</MudMenuItem>
+                            <span class="owd-rail-live" title="No aparelho agora"></span>
                         }
-                    </ChildContent>
-                </MudMenu>
-            </MudPaper>
-        </div>
+                    </button>
+                }
+                <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" OnClick="AddPage" aria-label="Nova página" title="Nova página" />
+            </nav>
+        }
 
-        @* Painel do widget: mesma altura do Canvas; o miolo rola e o rodapé (Tirar) fica sempre embaixo. *@
-        <div class="owd-editor-side">
-            <div class="owd-side">
+        @* Canvas: cabe inteiro na área do meio (Caber) ou um pixel do aparelho por pixel (100%), rolando aqui dentro.
+           Arrastar com eventos de ponteiro, não com o drag and drop do HTML: o WebView2 do WPF (controle de composição)
+           não entrega o arrastar nativo do Windows, e por RDP ele simplesmente não acontece. *@
+        <main class="owd-wb-canvas @(_actualSize ? "actual" : "")">
+            @if (SmallCellWarning() is { } small)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="owd-wb-canvas-alert">@small</MudAlert>
+            }
+            <div class="owd-wb-stage">
+                <div class="owd-wb-stage-inner">
+                    <div class="owd-grid owd-canvas @(_dragging is null ? "" : "dragging") @(_resizing is null ? "" : "resizing")" @ref="_grid"
+                         style="@GridStyle() @PageStyle(CurrentPage)"
+                         @onpointermove="Move" @onpointerup="Release" @onpointerleave="Cancel" @onpointercancel="Cancel"
+                         @oncontextmenu="OpenCanvasMenu" @oncontextmenu:preventDefault="true">
+                        @foreach (var cell in FreeCells())
+                        {
+                            <div class="owd-cell-empty" style="grid-column: @(cell.Column + 2); grid-row: @(cell.Row + 2)"></div>
+                        }
+                        @foreach (var placement in CurrentPage?.Widgets ?? [])
+                        {
+                            var p = placement;
+                            <div @key="p.InstanceId" class="owd-widget @(p.InstanceId == _selected ? "selected" : "") @(p.InstanceId == _dragging?.InstanceId ? "ghost" : "") @(_clipboard is { Mode: ClipMode.Cut } cut && cut.InstanceId == p.InstanceId ? "cut" : "")"
+                                 style="grid-column: @(p.Column + 2) / span @p.Size.Columns; grid-row: @(p.Row + 2) / span @p.Size.Rows; @TileStyle(p, CurrentPage)"
+                                 @onpointerdown="e => Press(p, e)"
+                                 @onclick="() => SelectWidget(p.InstanceId)"
+                                 @oncontextmenu="e => OpenWidgetMenu(p, e)" @oncontextmenu:preventDefault="true" @oncontextmenu:stopPropagation="true">
+                                @* O tile mostra o que o widget desenha, com a moldura da página, como vai aparecer no aparelho. *@
+                                <div class="owd-tile"><WidgetLiveFrame Dashboard="Dashboard" InstanceId="p.InstanceId" /></div>
+                                @if (Dashboard.ProblemOf(p.InstanceId) is { } problem)
+                                {
+                                    @* Sem isso o tile fica vazio, e não dá para saber que o plugin saiu ou não funciona nesta versão.
+                                       Fica à vista mesmo com "Nomes" desligado. *@
+                                    <WidgetProblemBadge Problem="problem" Placement="p" />
+                                }
+                                else
+                                {
+                                    <div class="owd-widget-label @(Settings.ShowWidgetNames ? "" : "hidden")">
+                                        <MudText Typo="Typo.subtitle2">@Dashboard.DisplayNameOf(p.InstanceId)</MudText>
+                                        <MudText Typo="Typo.caption" Class="owd-widget-caption">@(p.Name is { Length: > 0 } && Dashboard.NameOf(p.InstanceId) is { } type && type != p.Name ? $"{type} · {p.Size}" : p.Size.ToString())</MudText>
+                                    </div>
+                                }
+                                @if (SizesOf(p.WidgetId).Count > 1)
+                                {
+                                    @* Alça do canto: puxar redimensiona, como uma janela. *@
+                                    <div class="owd-resize" title="Arraste para mudar o tamanho"
+                                         @onpointerdown="e => StartResize(p, e)" @onpointerdown:stopPropagation="true"
+                                         @onclick:stopPropagation="true"></div>
+                                }
+                            </div>
+                        }
+
+                        @if (_resizing is { } resized && _resizeTo is { } newSize)
+                        {
+                            <div class="owd-drop @(ResizeAllowed(resized, newSize) ? "ok" : "bad")"
+                                 style="grid-column: @(resized.Column + 2) / span @newSize.Columns; grid-row: @(resized.Row + 2) / span @newSize.Rows">
+                                <span class="owd-drop-label">@newSize</span>
+                            </div>
+                        }
+
+                        @if (_dragging is { } dragged)
+                        {
+                            if (_hover is { } over && !Fits(dragged, over) && SwapTarget(dragged, over) is { } other)
+                            {
+                                @* Em cima de outro do mesmo tamanho: os dois trocam de lugar. *@
+                                <div class="owd-drop ok"
+                                     style="grid-column: @(other.Column + 2) / span @dragged.Size.Columns; grid-row: @(other.Row + 2) / span @dragged.Size.Rows">
+                                    <span class="owd-drop-label">Trocar</span>
+                                </div>
+                            }
+                            else if (_hover is { } target)
+                            {
+                                var c = Math.Clamp(target.Column, 0, Grid.Columns - dragged.Size.Columns);
+                                var r = Math.Clamp(target.Row, 0, Grid.Rows - dragged.Size.Rows);
+                                <div class="owd-drop @(Fits(dragged, target) ? "ok" : "bad")"
+                                     style="grid-column: @(c + 2) / span @dragged.Size.Columns; grid-row: @(r + 2) / span @dragged.Size.Rows"></div>
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+            @* Menu de contexto (botão direito): no widget, as ações dele; no espaço vazio, colar ali. *@
+            <MudMenu @ref="_menu" PositionAtCursor="true" Dense="true" Class="owd-context-anchor">
+                <ActivatorContent></ActivatorContent>
+                <ChildContent>
+                    @if (_menuFor is { } target)
+                    {
+                        var installed = IsInstalled(target);
+                        <MudMenuItem Icon="@Icons.Material.Filled.AddToPhotos" Disabled="@(!installed)" OnClick="() => Duplicate(target)">
+                            <div class="owd-menu-row"><span>Duplicar</span><span class="owd-shortcut">Ctrl+D</span></div>
+                        </MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.ContentCopy" Disabled="@(!installed)" OnClick="() => SetClipboard(target, ClipMode.Copy)">
+                            <div class="owd-menu-row"><span>Copiar</span><span class="owd-shortcut">Ctrl+C</span></div>
+                        </MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.ContentCut" OnClick="() => SetClipboard(target, ClipMode.Cut)">
+                            <div class="owd-menu-row"><span>Recortar</span><span class="owd-shortcut">Ctrl+X</span></div>
+                        </MudMenuItem>
+                        <MudMenu Label="Mover para página" StartIcon="@Icons.Material.Filled.DriveFileMove" Disabled="@(Dashboard.Layout.Pages.Count < 2)" Dense="true">
+                            @for (var i = 0; i < Dashboard.Layout.Pages.Count; i++)
+                            {
+                                var index = i;
+                                if (index == _page)
+                                    continue;
+                                var fits = PlaceOnPage(target, index) is not null;
+                                <MudMenuItem Disabled="@(!fits)" OnClick="() => MoveToPage(target, index)">
+                                    <div class="owd-menu-row"><span class="owd-ellipsis">@Dashboard.Layout.Pages[index].Name</span>
+                                        @if (!fits)
+                                        {
+                                            <span class="owd-shortcut">não cabe</span>
+                                        }
+                                    </div>
+                                </MudMenuItem>
+                            }
+                        </MudMenu>
+                        <MudDivider Class="my-1" />
+                        <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="() => Remove(target.InstanceId)">
+                            <div class="owd-menu-row"><span>Tirar</span><span class="owd-shortcut">Del</span></div>
+                        </MudMenuItem>
+                    }
+                    else
+                    {
+                        var pasteHere = ClipPlacement is { } source && _clipboard is { } clip && PastePlace(source, clip, _menuCell) is not null;
+                        <MudMenuItem Icon="@Icons.Material.Filled.ContentPaste" Disabled="@(!pasteHere)" OnClick="() => Paste(_menuCell)">
+                            <div class="owd-menu-row"><span>@(ClipPlacement is null ? "Colar (nada copiado)" : pasteHere ? "Colar aqui" : "Colar aqui (não cabe)")</span><span class="owd-shortcut">Ctrl+V</span></div>
+                        </MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.Widgets" OnClick="OpenAddWidget">Adicionar widget</MudMenuItem>
+                    }
+                </ChildContent>
+            </MudMenu>
+        </main>
+
+        @if (PropsVisible)
+        {
+            @if (!_compact)
+            {
+                <div class="owd-wb-resizer" data-resize="props" title="Arraste para mudar a largura (duplo clique volta ao padrão)"></div>
+            }
+            @* Propriedades: do widget selecionado ou, sem widget, da página. O miolo rola; o cabeçalho e o rodapé ficam. *@
+            <aside class="owd-wb-panel owd-wb-props" data-panel="props">
+                <div class="owd-wb-panel-head">
+                    <span class="owd-wb-panel-title">Propriedades</span>
+                    <div class="owd-wb-spacer"></div>
+                    <MudIconButton Icon="@(_compact ? Icons.Material.Filled.Close : Icons.Material.Filled.ChevronRight)" Size="Size.Small"
+                                   OnClick="ToggleProps" aria-label="Esconder as propriedades" title="Esconder as propriedades" />
+                </div>
                 @if (Selected is { } selected)
                 {
                     var settings = Dashboard.GetSettings(selected.InstanceId);
                     var pluginSettings = Dashboard.GetPluginSettingsOf(selected.InstanceId);
                     var selectedProblem = Dashboard.ProblemOf(selected.InstanceId);
-                    <MudPaper Class="owd-side-paper" Outlined="true">
-                        @* Cabeçalho e abas ficam parados; só o conteúdo da aba rola (owd-side-scroll). *@
-                        <div class="owd-side-body owd-side-body-tabs">
+                    var hasSettings = settings is not null || pluginSettings is not null;
+                    <div class="owd-side-body">
                         @* Cabeçalho: o ícone e o nome do tipo do widget (o que o plugin diz que ele é) e o nome desta instância. *@
-                        <MudText Typo="Typo.overline" Color="Color.Secondary">Widget selecionado</MudText>
-                        <div class="owd-side-head mb-1">
+                        <div class="owd-side-head mb-2">
                             <div class="owd-side-icon owd-type-icon" title="@TypeNameOf(selected, selectedProblem)">
                                 @if (selectedProblem is not null)
                                 {
@@ -290,13 +397,13 @@
                                 }
                             </div>
                             <div class="owd-ellipsis">
-                                <MudText Typo="Typo.h6" Class="owd-ellipsis">@Dashboard.DisplayNameOf(selected.InstanceId)</MudText>
+                                <MudText Typo="Typo.subtitle1" Class="owd-ellipsis"><b>@Dashboard.DisplayNameOf(selected.InstanceId)</b></MudText>
                                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="owd-ellipsis">@TypeNameOf(selected, selectedProblem)</MudText>
                             </div>
                         </div>
                         @if (selectedProblem is not null)
                         {
-                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">
                                 <MudText Typo="Typo.body2"><b>@WidgetProblemText.Title(selectedProblem)</b></MudText>
                                 <MudText Typo="Typo.caption" Class="d-block mb-2">@WidgetProblemText.Detail(selectedProblem)</MudText>
                                 @if (selectedProblem.Kind != WidgetProblemKind.InstanceFailed)
@@ -321,10 +428,10 @@
                                 </div>
                             </MudAlert>
                         }
-                        @* Abas: o que todo widget tem (Geral) e as configurações do plugin, quando ele tem. *@
-                        <MudTabs @bind-ActivePanelIndex="_sideTab" Elevation="0" ApplyEffectsToContainer="true" TabPanelsClass="pt-3 owd-side-scroll" MinimumTabWidth="0px"
-                                 Class="owd-side-tabs">
-                            <MudTabPanel Text="Geral">
+                        @* Seções que abrem e fecham, como nas IDEs: o que todo widget tem (Geral) e as configurações do plugin.
+                           Abertas ou fechadas, ficam assim ao trocar de widget. *@
+                        <MudExpansionPanels MultiExpansion="true" Elevation="0" Class="owd-side-sections">
+                            <MudExpansionPanel Text="Geral" @bind-Expanded="_generalOpen" Dense="true" Gutters="false">
                                 @* Nome da instância: o sugerido ao adicionar, editável; vazio volta ao nome do widget. *@
                                 <MudTextField T="string" @key="selected.InstanceId" Value="@Dashboard.DisplayNameOf(selected.InstanceId)"
                                               ValueChanged="name => Dashboard.RenameWidgetAsync(selected.InstanceId, name)" DebounceInterval="500"
@@ -345,9 +452,9 @@
                                     </div>
                                     <MudText Typo="Typo.caption" Color="Color.Secondary">Tamanhos apagados não cabem a partir desta posição: mova o widget antes.</MudText>
                                 }
-                            </MudTabPanel>
-                            <MudTabPanel Text="Configurações" Disabled="@(settings is null && pluginSettings is null)"
-                                         ToolTip="@(settings is null && pluginSettings is null ? "Este widget não tem configurações" : null)">
+                            </MudExpansionPanel>
+                            <MudExpansionPanel Text="@(hasSettings ? "Configurações" : "Configurações (este widget não tem)")" Disabled="@(!hasSettings)"
+                                               Expanded="@(_settingsOpen && hasSettings)" ExpandedChanged="v => _settingsOpen = v" Dense="true" Gutters="false">
                                 @* O que vale para todos os widgets do plugin (conta, conexão) fica na página do plugin, uma vez só. *@
                                 @if (pluginSettings is { } shared)
                                 {
@@ -370,29 +477,29 @@
                                         </CascadingValue>
                                     </div>
                                 }
-                            </MudTabPanel>
-                        </MudTabs>
-                        </div>
-                        @* Rodapé fixo: o Tirar fica à vista nas duas abas, por mais longa que seja a tela do plugin. *@
-                        <div class="owd-side-foot">
-                            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
-                                       OnClick="() => Remove(selected.InstanceId)">Tirar</MudButton>
-                        </div>
-                    </MudPaper>
+                            </MudExpansionPanel>
+                        </MudExpansionPanels>
+                    </div>
+                    @* Rodapé fixo: Duplicar e Tirar ficam à vista, por mais longa que seja a tela do plugin. *@
+                    <div class="owd-side-foot">
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AddToPhotos" Disabled="@(!IsInstalled(selected))"
+                                   OnClick="() => Duplicate(selected)" title="Duplicar (Ctrl+D)">Duplicar</MudButton>
+                        <div class="owd-wb-spacer"></div>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
+                                   OnClick="() => Remove(selected.InstanceId)">Tirar</MudButton>
+                    </div>
                 }
                 else if (CurrentPage is { } framed)
                 {
                     var frame = framed.Frame;
                     @* Só a página selecionada (nenhum widget): as propriedades dela. A moldura dos tiles usa valores fixos
                        do SDK, para os plugins saberem todos os tamanhos possíveis. *@
-                    <MudPaper Class="owd-side-paper" Outlined="true">
-                        <div class="owd-side-body">
-                        <MudText Typo="Typo.overline" Color="Color.Secondary">Página selecionada</MudText>
+                    <div class="owd-side-body">
                         <div class="owd-side-head mb-2">
-                            @* A "telinha": o mesmo ícone de página do carrossel do rodapé. *@
+                            @* A "telinha": o mesmo ícone de página do painel Páginas. *@
                             <div class="owd-side-icon"><MudIcon Icon="@Icons.Material.Filled.Monitor" /></div>
                             <div class="owd-ellipsis">
-                                <MudText Typo="Typo.h6" Class="owd-ellipsis">@framed.Name</MudText>
+                                <MudText Typo="Typo.subtitle1" Class="owd-ellipsis"><b>@framed.Name</b></MudText>
                                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="owd-ellipsis">
                                     Página @(_page + 1) de @Dashboard.Layout.Pages.Count · @framed.Widgets.Count widget(s)
                                 </MudText>
@@ -455,88 +562,44 @@
                         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-2">
                             Cada widget perde @(frame.Inset) px de cada lado para a moldura. Vale só para esta página; tela cheia fica sem moldura.
                         </MudText>
-                        </div>
-                    </MudPaper>
-                }
-            </div>
-        </div>
-    </div>
-
-    @* Linha das páginas: largura toda, embaixo do Canvas e do painel do widget. Uma linha só, que rola de lado:
-       a altura não muda com o número de páginas, então o Canvas não encolhe quando se cria mais uma. *@
-    <MudPaper Class="pa-3" Outlined="true">
-        @* Páginas: miniaturas ao vivo; em cada uma, renomear no rótulo, mudar de lugar e excluir. *@
-        <MudText Typo="Typo.overline" Color="Color.Secondary">Páginas</MudText>
-        <div class="owd-pages-row">
-            <div class="owd-pages" @ref="_pagesStrip">
-                @for (var i = 0; i < Dashboard.Layout.Pages.Count; i++)
-                {
-                    var index = i;
-                    var thumb = Dashboard.Layout.Pages[index];
-                    var drop = DropState(index);
-                    <div @key="thumb.Id" class="owd-page-card @(index == _page ? "selected" : "") @drop">
-                        @if (drop is "drop-ok" or "drop-bad")
-                        {
-                            <div class="owd-page-drop-label">@(drop == "drop-ok" ? "Soltar para mover" : "Não cabe")</div>
-                        }
-                        <div class="owd-thumb-box">
-                        <div class="owd-thumb-grid" style="@ThumbGridStyle() @PageStyle(thumb)" role="button" tabindex="0" @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
-                            @foreach (var w in thumb.Widgets)
-                            {
-                                <div @key="w.InstanceId" class="owd-thumb-widget"
-                                     style="grid-column: @(w.Column + 2) / span @w.Size.Columns; grid-row: @(w.Row + 2) / span @w.Size.Rows; @TileStyle(w, thumb)">
-                                    <div class="owd-tile"><WidgetLiveFrame Dashboard="Dashboard" InstanceId="w.InstanceId" MaxPerSecond="1" /></div>
-                                    @if (Dashboard.ProblemOf(w.InstanceId) is { } thumbProblem)
-                                    {
-                                        <WidgetProblemBadge Problem="thumbProblem" Placement="w" Mini="true" />
-                                    }
-                                </div>
-                            }
-                        </div>
-                        </div>
-                        @if (_renamingPage == index)
-                        {
-                            <MudTextField T="string" @bind-Value="_pageNameDraft" Immediate="true" AutoFocus="true" OnKeyDown="PageNameKey"
-                                          Error="@(_pageNameError is not null)" ErrorText="@_pageNameError"
-                                          Variant="Variant.Outlined" Margin="Margin.Dense" Class="owd-page-name-edit" />
-                            <div class="owd-page-actions">
-                                <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Primary" Size="Size.Small" OnClick="SaveRename" aria-label="Salvar nome" />
-                                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="CancelRename" aria-label="Cancelar" />
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="owd-page-name" title="Duplo clique para renomear" @ondblclick="() => StartRename(index)">
-                                @if (index == Dashboard.CurrentPage)
-                                {
-                                    <MudIcon Icon="@Icons.Material.Filled.Monitor" Size="Size.Small" title="No aparelho agora" />
-                                }
-                                <span class="owd-ellipsis">@thumb.Name</span>
-                                <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Class="owd-page-pen"
-                                               OnClick="() => StartRename(index)" aria-label="@($"Renomear {thumb.Name}")" />
-                            </div>
-                            <div class="owd-page-actions">
-                                <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" Size="Size.Small" Disabled="@(index == 0)"
-                                               OnClick="() => MovePage(index, -1)" aria-label="@($"Mover {thumb.Name} para a esquerda")" />
-                                <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" Disabled="@(index == Dashboard.Layout.Pages.Count - 1)"
-                                               OnClick="() => MovePage(index, 1)" aria-label="@($"Mover {thumb.Name} para a direita")" />
-                                <MudSpacer />
-                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Size="Size.Small"
-                                               Disabled="@(Dashboard.Layout.Pages.Count < 2)"
-                                               OnClick="() => RemovePage(index)" aria-label="@($"Excluir {thumb.Name}")" />
-                            </div>
-                        }
                     </div>
                 }
-            </div>
-            @* Fora da faixa que rola: o "Nova página" fica à vista mesmo com muitas páginas. *@
-            <button type="button" class="owd-page-card owd-page-add" @onclick="AddPage" title="Nova página">
-                <div class="owd-thumb-grid"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Large" /></div>
-                <div class="owd-page-name">Nova página</div>
-            </button>
-        </div>
-    </MudPaper>
-</MudStack>
+            </aside>
+        }
+        else if (!_compact)
+        {
+            <nav class="owd-wb-rail owd-wb-rail-props" aria-label="Propriedades">
+                <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" Size="Size.Small" OnClick="ToggleProps" aria-label="Mostrar as propriedades" title="Mostrar as propriedades" />
+                <button type="button" class="owd-rail-label" @onclick="ToggleProps">Propriedades</button>
+            </nav>
+        }
+
+        @if (_compact && (PagesVisible || PropsVisible))
+        {
+            @* Gaveta aberta no tablet: tocar fora fecha. *@
+            <div class="owd-wb-scrim" @onclick="CloseDrawers"></div>
+        }
+    </div>
+
+    @* Barra de status: o que era a faixa do Painel (aparelho, tela e página no aparelho), numa linha fina embaixo. *@
+    <div class="owd-wb-status">
+        <span class="owd-wb-status-device owd-ellipsis" title="@(Agent.Device is { Connected: true, Kind: DeviceKind.Usb } ? $"Firmware {Agent.Device.Firmware}" : null)">
+            <MudIcon Icon="@Icons.Material.Filled.Devices" Size="Size.Small" />
+            @DeviceLabel
+            @if (Agent.Device is { Connected: true, Kind: DeviceKind.Usb })
+            {
+                <span class="owd-muted"> · @Agent.Device.Firmware</span>
+            }
+        </span>
+        <span class="owd-ellipsis"><span class="owd-muted">Tela </span>@Agent.Reason</span>
+        <div class="owd-wb-spacer"></div>
+        <span class="owd-ellipsis">
+            <span class="owd-muted">No aparelho </span>página @(Dashboard.CurrentPage + 1) de @Dashboard.Layout.Pages.Count
+            — @Dashboard.Layout.Pages.ElementAtOrDefault(Dashboard.CurrentPage)?.Name
+        </span>
+        <span class="owd-muted owd-wb-status-grid">@Grid.Columns × @Grid.Rows · @Grid.Screen.Width × @Grid.Screen.Height px</span>
+    </div>
+</div>
 
 @code {
     // Nome do tipo do widget, o que o plugin declara no manifesto; quebrado, o lembrado de quando carregou.
@@ -619,8 +682,102 @@
     private int _page => Dashboard.CurrentPage;
     private Guid? _selected;
 
-    // Aba do painel do widget (0 = Geral, 1 = Configurações); fica a mesma ao trocar de widget.
-    private int _sideTab;
+    // Seções do painel Propriedades abertas ou fechadas; ficam como estão ao trocar de widget.
+    private bool _generalOpen = true;
+    private bool _settingsOpen = true;
+
+    // --- bancada: painéis, gavetas e larguras
+
+    // Abaixo desta largura de janela (a do Surface com escala de 200% é 1368) os painéis viram gavetas por cima do Canvas.
+    private const int CompactWidth = 1400;
+    private bool _compact;
+    private bool _pagesDrawer;
+    private bool _propsDrawer;
+    private ElementReference _workbench;
+    private ElementReference _pagesList;
+
+    private bool PagesVisible => _compact ? _pagesDrawer : Settings.EditorPagesOpen;
+    private bool PropsVisible => _compact ? _propsDrawer : Settings.EditorPropsOpen;
+
+    // Larguras puxadas pela pessoa; sem elas, o CSS usa a padrão da largura da janela.
+    private string WorkbenchStyle() =>
+        GridCss.AspectStyle(Grid) +
+        (Settings.EditorPagesWidth is { } pages ? $" --owd-pages-w: {pages}px;" : "") +
+        (Settings.EditorPropsWidth is { } props ? $" --owd-props-w: {props}px;" : "");
+
+    private void TogglePages()
+    {
+        if (_compact)
+        {
+            _pagesDrawer = !_pagesDrawer;
+            _propsDrawer = false;
+        }
+        else
+            Settings.EditorPagesOpen = !Settings.EditorPagesOpen;
+    }
+
+    private void ToggleProps()
+    {
+        if (_compact)
+        {
+            _propsDrawer = !_propsDrawer;
+            _pagesDrawer = false;
+        }
+        else
+            Settings.EditorPropsOpen = !Settings.EditorPropsOpen;
+    }
+
+    private void CloseDrawers()
+    {
+        _pagesDrawer = false;
+        _propsDrawer = false;
+    }
+
+    // Clique num widget: seleciona. No tablet também abre a gaveta de propriedades, menos logo depois de arrastar.
+    private bool _justDragged;
+
+    private void SelectWidget(Guid instanceId)
+    {
+        _selected = instanceId;
+        if (_compact && !_justDragged)
+        {
+            _propsDrawer = true;
+            _pagesDrawer = false;
+        }
+        _justDragged = false;
+    }
+
+    [JSInvokable]
+    public void NarrowChanged(bool narrow) => InvokeAsync(() =>
+    {
+        if (_compact == narrow)
+            return;
+        _compact = narrow;
+        CloseDrawers();
+        StateHasChanged();
+    });
+
+    // A pessoa soltou a borda de um painel; 0 (duplo clique na borda) volta à largura padrão.
+    [JSInvokable]
+    public void PanelResized(string panel, int width) => InvokeAsync(() =>
+    {
+        int? value = width > 0 ? width : null;
+        if (panel == "pages")
+            Settings.EditorPagesWidth = value;
+        else if (panel == "props")
+            Settings.EditorPropsWidth = value;
+        StateHasChanged();
+    });
+
+    // Página arrastada no painel Páginas para outra posição.
+    [JSInvokable]
+    public Task PageSorted(int from, int to) => InvokeAsync(async () =>
+    {
+        CancelRename();
+        if (from != to)
+            await Dashboard.MovePageAsync(from, to);
+        StateHasChanged();
+    });
 
     private DashboardHost Dashboard => Agent.Dashboard;
     private LayoutPage? CurrentPage => Dashboard.Layout.Pages.ElementAtOrDefault(_page);
@@ -680,6 +837,8 @@
     private async Task SelectPage(int page)
     {
         _selected = null;
+        if (_compact)
+            _pagesDrawer = false;
         await Dashboard.GoToPageAsync(page, OpenWigi.Device.Protocol.Transition.None);
     }
 
@@ -889,7 +1048,7 @@
             var (pressColumn, pressRow) = CellAt(_pressAt.X, _pressAt.Y);
             _grab = (pressColumn - _pressed.Column, pressRow - _pressed.Row);
             _render = true;
-            // O Canvas segura o ponteiro para o arraste continuar fora dele, até uma miniatura do rodapé.
+            // O Canvas segura o ponteiro para o arraste continuar fora dele, até uma página do painel Páginas.
             _ = JS.InvokeVoidAsync("owd.capture", _grid, e.PointerId).AsTask();
             _ = LoadPageRectsAsync();
         }
@@ -930,6 +1089,7 @@
             return;
         }
         var wasDragging = _dragging is not null;
+        _justDragged = wasDragging;
         await Drop();
         _pressed = null;
         _render = wasDragging;
@@ -967,7 +1127,7 @@
         _dropPage = null;
     }
 
-    // --- arrastar até uma página do rodapé
+    // --- arrastar até uma página do painel Páginas (ou da coluna fina, com ele recolhido)
 
     // Miniaturas das páginas na janela (lidas ao começar o arraste) e a página sob o ponteiro.
     private double[][] _pageRects = [];
@@ -977,7 +1137,7 @@
     {
         try
         {
-            _pageRects = await JS.InvokeAsync<double[][]>("owd.rects", ".owd-page-card:not(.owd-page-add)");
+            _pageRects = await JS.InvokeAsync<double[][]>("owd.rects", "[data-page-index]");
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -1238,7 +1398,7 @@
         await Dashboard.RemovePageAsync(index, withWidgets: count > 0);
     }
 
-    // Página sendo renomeada no carrossel (null = nenhuma) e o texto em edição.
+    // Página sendo renomeada no painel Páginas (null = nenhuma) e o texto em edição.
     private int? _renamingPage;
     private string? _pageNameDraft;
     private string? _pageNameError;
@@ -1283,10 +1443,9 @@
     // Delete com um widget selecionado = "Tirar" (com a mesma confirmação).
     private DotNetObjectReference<Widgets>? _self;
     private IJSObjectReference? _deleteKey;
-    private IJSObjectReference? _fitCanvas;
-    private IJSObjectReference? _pagesWheel;
-    private ElementReference _pagesStrip;
     private IJSObjectReference? _editKeys;
+    private IJSObjectReference? _workbenchJs;
+    private IJSObjectReference? _narrow;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -1294,18 +1453,21 @@
         {
             _self = DotNetObjectReference.Create(this);
             _deleteKey = await JS.InvokeAsync<IJSObjectReference>("owd.onDeleteKey", _self);
-            _fitCanvas = await JS.InvokeAsync<IJSObjectReference>("owd.fitCanvas", _grid);
             _editKeys = await JS.InvokeAsync<IJSObjectReference>("owd.onEditKeys", _self);
-            _pagesWheel = await JS.InvokeAsync<IJSObjectReference>("owd.wheelScrollsSideways", _pagesStrip);
+            // Bordas que mudam a largura dos painéis e o arrastar das páginas para mudar a ordem.
+            _workbenchJs = await JS.InvokeAsync<IJSObjectReference>("owd.workbench", _workbench, _self);
+            _narrow = await JS.InvokeAsync<IJSObjectReference>("owd.onNarrow", _self, CompactWidth);
         }
-        // O carrossel rola de lado: a página aberta (uma nova, ou a que o aparelho trocou) entra à vista.
-        var pageKey = (_page, Dashboard.Layout.Pages.Count);
+        // A lista de páginas rola: a página aberta (uma nova, ou a que o aparelho trocou) entra à vista.
+        var pageKey = (_page, Dashboard.Layout.Pages.Count, PagesVisible);
         if (pageKey != _revealedPage)
         {
             _revealedPage = pageKey;
+            if (!PagesVisible)
+                return;
             try
             {
-                await JS.InvokeVoidAsync("owd.revealSelected", _pagesStrip);
+                await JS.InvokeVoidAsync("owd.revealSelected", _pagesList);
             }
             catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException)
             {
@@ -1313,7 +1475,7 @@
         }
     }
 
-    private (int Page, int Count) _revealedPage = (-1, -1);
+    private (int Page, int Count, bool Open) _revealedPage = (-1, -1, false);
 
     [JSInvokable]
     public async Task DeletePressed()
@@ -1344,15 +1506,12 @@
                 await _editKeys.InvokeVoidAsync("dispose");
                 await _editKeys.DisposeAsync();
             }
-            if (_fitCanvas is not null)
+            foreach (var handle in new[] { _workbenchJs, _narrow })
             {
-                await _fitCanvas.InvokeVoidAsync("dispose");
-                await _fitCanvas.DisposeAsync();
-            }
-            if (_pagesWheel is not null)
-            {
-                await _pagesWheel.InvokeVoidAsync("dispose");
-                await _pagesWheel.DisposeAsync();
+                if (handle is null)
+                    continue;
+                await handle.InvokeVoidAsync("dispose");
+                await handle.DisposeAsync();
             }
         }
         catch (JSDisconnectedException)
