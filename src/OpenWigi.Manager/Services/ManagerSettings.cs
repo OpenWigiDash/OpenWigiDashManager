@@ -22,7 +22,8 @@ public sealed class ManagerSettings
         WindowPlacement? Window = null, bool CheckPluginUpdates = true, DateTimeOffset? LastPluginUpdateCheck = null,
         bool CheckAppUpdates = true, bool BetaAppUpdates = false, DateTimeOffset? LastAppUpdateCheck = null, string? NotifiedAppUpdate = null,
         WidgetGrouping AddWidgetGrouping = WidgetGrouping.None, IReadOnlyList<ScreenWindow>? ScreenWindows = null,
-        bool NetworkDevices = false, IReadOnlyList<string>? KnownPlugins = null, IReadOnlyList<string>? NotifiedPluginUpdates = null);
+        bool NetworkDevices = false, IReadOnlyList<string>? KnownPlugins = null, IReadOnlyList<string>? NotifiedPluginUpdates = null,
+        bool EditorPagesOpen = true, bool EditorPropsOpen = true, int? EditorPagesWidth = null, int? EditorPropsWidth = null);
 
     /// <summary>Onde a janela estava ao fechar: posição e tamanho fora do maximizado, e se estava maximizada.</summary>
     public sealed record WindowPlacement(double Left, double Top, double Width, double Height, bool Maximized);
@@ -253,6 +254,58 @@ public sealed class ManagerSettings
 
     /// <summary>Mudou alguma janela nos monitores (criada, tirada, ligada, camada, lugar ou modo de edição). Vem da thread de quem mudou.</summary>
     public event Action? ScreenWindowsChanged;
+
+    /// <summary>Painel Páginas do editor aberto (fechado, vira a coluna fina com os números das páginas).</summary>
+    public bool EditorPagesOpen
+    {
+        get => _stored.EditorPagesOpen;
+        set
+        {
+            if (_stored.EditorPagesOpen == value)
+                return;
+            _stored = _stored with { EditorPagesOpen = value };
+            Save();
+        }
+    }
+
+    /// <summary>Painel Propriedades do editor aberto (fechado, vira a coluna fina à direita).</summary>
+    public bool EditorPropsOpen
+    {
+        get => _stored.EditorPropsOpen;
+        set
+        {
+            if (_stored.EditorPropsOpen == value)
+                return;
+            _stored = _stored with { EditorPropsOpen = value };
+            Save();
+        }
+    }
+
+    /// <summary>Largura do painel Páginas que a pessoa puxou, em pixels da página. null = a padrão da tela.</summary>
+    public int? EditorPagesWidth
+    {
+        get => _stored.EditorPagesWidth;
+        set
+        {
+            if (_stored.EditorPagesWidth == value)
+                return;
+            _stored = _stored with { EditorPagesWidth = value };
+            Save();
+        }
+    }
+
+    /// <summary>Largura do painel Propriedades que a pessoa puxou, em pixels da página. null = a padrão da tela.</summary>
+    public int? EditorPropsWidth
+    {
+        get => _stored.EditorPropsWidth;
+        set
+        {
+            if (_stored.EditorPropsWidth == value)
+                return;
+            _stored = _stored with { EditorPropsWidth = value };
+            Save();
+        }
+    }
 
     /// <summary>Nome dos widgets por cima da prévia no editor. Desligado, o tile mostra só o que vai para o aparelho.</summary>
     public bool ShowWidgetNames

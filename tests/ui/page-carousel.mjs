@@ -1,4 +1,4 @@
-// Carrossel de páginas: cria uma página de teste, renomeia pelo rótulo, põe um relógio, move, tenta excluir
+// Painel Páginas: cria uma página de teste, renomeia pelo rótulo, põe um relógio, move, tenta excluir
 // (cancela no aviso) e exclui de vez. No fim o layout fica como estava. Uso: node page-carousel.mjs <pasta>
 import { chromium } from 'playwright';
 
@@ -8,12 +8,12 @@ const page = browser.contexts()[0].pages()[0];
 await page.evaluate(() => { history.pushState({}, '', '/'); dispatchEvent(new PopStateEvent('popstate')); });
 await page.waitForTimeout(1500);
 
-const cards = page.locator('.owd-page-card:not(.owd-page-add)');
-const names = async () => (await cards.locator('.owd-page-name').allInnerTexts()).map(n => n.trim());
+const cards = page.locator('.owd-page-card');
+const names = async () => (await cards.locator('.owd-page-name .owd-ellipsis').allInnerTexts()).map(n => n.trim());
 const before = await names();
 console.log('antes:', before.join(' | '));
 
-await page.locator('.owd-page-add').click();
+await page.locator('.owd-page-new').click();
 await page.waitForTimeout(1000);
 const card = () => cards.last();
 
@@ -31,9 +31,24 @@ await page.waitForTimeout(800);
 await page.locator('.mud-dialog').getByRole('button', { name: 'Adicionar' }).click();
 await page.waitForTimeout(1200);
 
-await card().getByRole('button', { name: 'Mover Teste do carrossel para a esquerda' }).click();
+await card().getByRole('button', { name: 'Subir Teste do carrossel' }).click();
 await page.waitForTimeout(800);
 console.log('depois de mover:', (await names()).join(' | '));
+
+// Arrastar pela alça: a página de teste vai para o topo da lista e depois volta para o fim.
+const dragGrip = async (name, toCard) => {
+    const from = await cards.filter({ hasText: name }).locator('.owd-page-grip').boundingBox();
+    const to = await toCard.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, from.y - 10, { steps: 4 });
+    await page.mouse.move(to.x + to.width / 2, to.y + 4, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(800);
+};
+await dragGrip('Teste do carrossel', cards.first());
+console.log('arrastada para o topo:', (await names())[0] === 'Teste do carrossel');
+await page.screenshot({ path: `${dir}/paginas-arrastar.png` });
 
 const testCard = cards.filter({ hasText: 'Teste do carrossel' });
 await testCard.getByRole('button', { name: 'Excluir Teste do carrossel' }).click();

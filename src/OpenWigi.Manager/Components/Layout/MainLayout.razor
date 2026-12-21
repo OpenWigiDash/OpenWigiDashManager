@@ -52,12 +52,15 @@
             </MudNavLink>
         </MudNavMenu>
     </MudDrawer>
-    <MudMainContent>
-        <MudContainer MaxWidth="MaxWidth.ExtraExtraLarge" Class="py-4">
+    @* O editor de widgets é uma bancada como a de uma IDE: ocupa a janela inteira, sem margem nem rolagem da tela
+       (cada painel rola por dentro). As outras telas continuam no contêiner centralizado. *@
+    <MudMainContent Class="@(IsEditor ? "owd-main-editor" : null)">
+        <MudContainer MaxWidth="@(IsEditor ? MaxWidth.False : MaxWidth.ExtraExtraLarge)" Gutters="@(!IsEditor)"
+                      Class="@(IsEditor ? "owd-workbench-host" : "py-4")">
             @if (PackageContext.PackageFamilyName is { } package)
             {
                 @* Aberto de dentro de um app da Store: o que gravar aqui vai para a cópia daquele app (PackageContext). *@
-                <MudAlert Severity="Severity.Warning" Class="mb-4">
+                <MudAlert Severity="Severity.Warning" Class="@AlertClass">
                     O OpenWigiDash foi aberto de dentro de outro app (@package). Nesse modo o Windows grava páginas, ajustes
                     e plugins numa cópia separada, em <code>@PackageContext.RedirectedAppData</code>, que o OpenWigiDash
                     aberto pelo menu Iniciar não enxerga. Feche pela bandeja e abra pelo menu Iniciar.
@@ -65,7 +68,7 @@
             }
             @if (Dashboard.LayoutProblem is { } problem && !_layoutProblemDismissed)
             {
-                <MudAlert Severity="Severity.Warning" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _layoutProblemDismissed = true">
+                <MudAlert Severity="Severity.Warning" Class="@AlertClass" ShowCloseIcon="true" CloseIconClicked="() => _layoutProblemDismissed = true">
                     @problem
                 </MudAlert>
             }
@@ -98,8 +101,23 @@
         }
     }
 
+    // "/" e "/widgets" são o editor (Widgets.razor).
+    private bool IsEditor
+    {
+        get
+        {
+            var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+            return path is "" or "widgets";
+        }
+    }
+
+    private string AlertClass => IsEditor ? "ma-2 flex-shrink-0" : "mb-4";
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => Refresh();
+
     protected override void OnInitialized()
     {
+        Navigation.LocationChanged += OnLocationChanged;
         Settings.Changed += Refresh;
         Store.Changed += Refresh;
         Updates.Changed += Refresh;
@@ -151,6 +169,7 @@
 
     public void Dispose()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
         Settings.Changed -= Refresh;
         Store.Changed -= Refresh;
         Updates.Changed -= Refresh;

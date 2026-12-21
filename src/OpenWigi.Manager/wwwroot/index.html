@@ -31,14 +31,15 @@
                 const r = el.getBoundingClientRect();
                 return [r.left, r.top, r.width, r.height];
             },
-            // Retângulos de vários elementos (as miniaturas das páginas), na ordem do documento. Cortados pela
-            // faixa que rola (.owd-pages): miniatura fora da vista não vira alvo de soltar.
+            // Retângulos de vários elementos (as páginas do editor), na ordem do documento. Cortados pela lista que
+            // rola ([data-page-scroll]): página fora da vista não vira alvo de soltar.
             rects: selector => [...document.querySelectorAll(selector)].map(el => {
                 const r = el.getBoundingClientRect();
-                const clip = el.closest('.owd-pages')?.getBoundingClientRect();
+                const clip = el.closest('[data-page-scroll]')?.getBoundingClientRect();
                 if (!clip) return [r.left, r.top, r.width, r.height];
                 const left = Math.max(r.left, clip.left), right = Math.min(r.right, clip.right);
-                return right > left ? [left, r.top, right - left, r.height] : [0, 0, 0, 0];
+                const top = Math.max(r.top, clip.top), bottom = Math.min(r.bottom, clip.bottom);
+                return right > left && bottom > top ? [left, top, right - left, bottom - top] : [0, 0, 0, 0];
             }),
             // Avisa quando a janela fica mais estreita ou mais larga que `width` (o menu lateral recolhe ou abre).
             onNarrow: (target, width) => {
@@ -48,25 +49,135 @@
                 handler();
                 return { dispose: () => query.removeEventListener('change', handler) };
             },
-            // Carrossel de páginas: a roda do mouse rola de lado. Na ponta, deixa a roda rolar a tela.
-            wheelScrollsSideways: el => {
-                const handler = e => {
-                    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-                    const max = el.scrollWidth - el.clientWidth;
-                    if (max <= 0 || (e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max - 1)) return;
-                    e.preventDefault();
-                    el.scrollLeft += e.deltaY;
-                };
-                el.addEventListener('wheel', handler, { passive: false });
-                return { dispose: () => el.removeEventListener('wheel', handler) };
-            },
-            // Traz para a vista o cartão selecionado da faixa que rola, sem mexer na rolagem da tela.
+            // Traz para a vista o cartão selecionado da lista que rola, sem mexer na rolagem do resto.
             revealSelected: el => {
-                const card = el?.querySelector('.selected');
+                const card = el?.querySelector?.('.selected');
                 if (!card) return;
                 const box = el.getBoundingClientRect(), r = card.getBoundingClientRect();
-                if (r.left < box.left) el.scrollLeft -= box.left - r.left + 8;
-                else if (r.right > box.right) el.scrollLeft += r.right - box.right + 8;
+                if (r.top < box.top) el.scrollTop -= box.top - r.top + 8;
+                else if (r.bottom > box.bottom) el.scrollTop += r.bottom - box.bottom + 8;
+            },
+            // Bancada do editor: puxar a borda de um painel muda a largura dele (duplo clique volta ao padrão), e arrastar
+            // uma página na lista muda a ordem. Delegado na bancada, porque os painéis abrem, fecham e são redesenhados.
+            // Eventos de ponteiro, não o drag and drop do HTML, que o WebView2 e o RDP não entregam.
+            workbench: (root, target) => {
+                const cleanups = [];
+                const listen = (el, type, fn, opts) => {
+                    el.addEventListener(type, fn, opts);
+                    return () => el.removeEventListener(type, fn, opts);
+                };
+
+                // Largura dos painéis: a variável CSS muda enquanto puxa; o C# grava no fim.
+                const resizeDown = e => {
+                    const handle = e.target.closest?.('[data-resize]');
+                    if (!handle || e.button !== 0 || !root.contains(handle)) return;
+                    const which = handle.dataset.resize;
+                    const panel = root.querySelector(`[data-panel="${which}"]`);
+                    if (!panel) return;
+                    e.preventDefault();
+                    const other = root.querySelector(`[data-panel="${which === 'pages' ? 'props' : 'pages'}"]`);
+                    const min = which === 'pages' ? 180 : 260;
+                    // O Canvas nunca fica com menos de 320 px.
+                    const max = Math.max(min, root.clientWidth - (other ? other.getBoundingClientRect().width : 48) - 48 - 320);
+                    const startX = e.clientX, startW = panel.getBoundingClientRect().width;
+                    const sign = which === 'props' ? -1 : 1;
+                    let width = Math.round(startW);
+                    try { handle.setPointerCapture(e.pointerId); } catch { }
+                    root.classList.add('resizing-panel');
+                    const move = ev => {
+                        width = Math.round(Math.min(max, Math.max(min, startW + sign * (ev.clientX - startX))));
+                        root.style.setProperty(`--owd-${which}-w`, width + 'px');
+                    };
+                    const up = () => {
+                        handle.removeEventListener('pointermove', move);
+                        handle.removeEventListener('pointerup', up);
+                        handle.removeEventListener('pointercancel', up);
+                        root.classList.remove('resizing-panel');
+                        target.invokeMethodAsync('PanelResized', which, width);
+                    };
+                    handle.addEventListener('pointermove', move);
+                    handle.addEventListener('pointerup', up);
+                    handle.addEventListener('pointercancel', up);
+                };
+                const resizeReset = e => {
+                    const handle = e.target.closest?.('[data-resize]');
+                    if (!handle || !root.contains(handle)) return;
+                    root.style.removeProperty(`--owd-${handle.dataset.resize}-w`);
+                    target.invokeMethodAsync('PanelResized', handle.dataset.resize, 0);
+                };
+
+                // Ordem das páginas: pela alça (toque, caneta ou mouse) ou pelo cartão todo com o mouse. Botões e campos
+                // do cartão continuam sendo botões e campos.
+                const sortDown = e => {
+                    if (e.button !== 0) return;
+                    const card = e.target.closest?.('[data-page-index]');
+                    const list = card?.closest('[data-page-sort]');
+                    if (!list || !root.contains(list)) return;
+                    const grip = e.target.closest('[data-page-grip]');
+                    if (!grip && (e.pointerType !== 'mouse' || e.target.closest('button, input, textarea, a, [role="button"]:not(.owd-thumb-grid)'))) return;
+                    if (grip) e.preventDefault();
+                    const from = +card.dataset.pageIndex, pointer = e.pointerId, startY = e.clientY;
+                    let sorting = false, to = from, scroll = 0, lastY = startY;
+                    const cards = () => [...list.querySelectorAll('[data-page-index]')];
+                    const clear = () => cards().forEach(c => c.classList.remove('sort-before', 'sort-after', 'sort-source'));
+                    const place = y => {
+                        const all = cards();
+                        let insert = all.length;
+                        for (let i = 0; i < all.length; i++) {
+                            const r = all[i].getBoundingClientRect();
+                            if (y < r.top + r.height / 2) { insert = i; break; }
+                        }
+                        to = insert > from ? insert - 1 : insert;
+                        all.forEach(c => c.classList.remove('sort-before', 'sort-after'));
+                        if (to === from) return;
+                        if (insert < all.length) all[insert].classList.add('sort-before');
+                        else all[all.length - 1].classList.add('sort-after');
+                    };
+                    // Perto da borda da lista, ela rola sozinha enquanto se arrasta.
+                    const autoScroll = () => {
+                        const box = list.getBoundingClientRect();
+                        const step = lastY < box.top + 32 ? -10 : lastY > box.bottom - 32 ? 10 : 0;
+                        if (step) { list.scrollTop += step; place(lastY); }
+                        scroll = requestAnimationFrame(autoScroll);
+                    };
+                    const move = ev => {
+                        if (ev.pointerId !== pointer) return;
+                        lastY = ev.clientY;
+                        if (!sorting) {
+                            if (Math.abs(ev.clientY - startY) < 6) return;
+                            sorting = true;
+                            try { card.setPointerCapture(pointer); } catch { }
+                            list.classList.add('sorting');
+                            card.classList.add('sort-source');
+                            scroll = requestAnimationFrame(autoScroll);
+                        }
+                        ev.preventDefault();
+                        place(ev.clientY);
+                    };
+                    const end = ev => {
+                        if (ev.pointerId !== pointer) return;
+                        window.removeEventListener('pointermove', move, true);
+                        window.removeEventListener('pointerup', end, true);
+                        window.removeEventListener('pointercancel', end, true);
+                        cancelAnimationFrame(scroll);
+                        list.classList.remove('sorting');
+                        clear();
+                        if (!sorting) return;
+                        // O clique que vem logo depois de soltar não abre a página.
+                        const swallow = c => { c.stopPropagation(); c.preventDefault(); };
+                        window.addEventListener('click', swallow, { capture: true, once: true });
+                        setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+                        if (ev.type === 'pointerup' && to !== from) target.invokeMethodAsync('PageSorted', from, to);
+                    };
+                    window.addEventListener('pointermove', move, true);
+                    window.addEventListener('pointerup', end, true);
+                    window.addEventListener('pointercancel', end, true);
+                };
+
+                cleanups.push(listen(root, 'pointerdown', resizeDown));
+                cleanups.push(listen(root, 'dblclick', resizeReset));
+                cleanups.push(listen(root, 'pointerdown', sortDown));
+                return { dispose: () => cleanups.forEach(c => c()) };
             },
             // Arrastar um widget para fora do Canvas (até uma miniatura): o Canvas segura o ponteiro até soltar,
             // senão o arraste acabaria ao sair dele.
@@ -102,36 +213,6 @@
                 };
                 document.addEventListener('keydown', handler);
                 return { dispose: () => document.removeEventListener('keydown', handler) };
-            },
-            // Altura que sobra para o Canvas: a janela menos tudo o que não é ele (cabeçalho, faixas, páginas).
-            // Medido em vez de chutado, para a tela não passar da janela em nenhuma resolução ou escala. O Canvas
-            // não fica menor que --owd-canvas-min (tiles pequenos demais para ver e pegar): abaixo disso ele rola
-            // dentro da sua janela (.owd-canvas-viewport), e o carrossel de páginas continua à vista.
-            // A variável vai na .owd-editor: a coluna do Canvas também a usa para dar o resto da largura ao painel.
-            // O painel do widget não entra na conta: ele tem a altura da linha do Canvas e rola por dentro.
-            fitCanvas: canvas => {
-                const editor = canvas.closest('.owd-editor');
-                const viewport = canvas.closest('.owd-canvas-viewport') ?? canvas;
-                const container = canvas.closest('.mud-container');
-                let frame = 0;
-                const fit = () => {
-                    frame = 0;
-                    const content = container.getBoundingClientRect().bottom + window.scrollY;
-                    const around = content - viewport.getBoundingClientRect().height;
-                    editor.style.setProperty('--owd-canvas-height', Math.max(0, Math.floor(window.innerHeight - around - 1)) + 'px');
-                };
-                const schedule = () => frame ||= requestAnimationFrame(fit);
-                const observer = new ResizeObserver(schedule);
-                observer.observe(container);
-                window.addEventListener('resize', schedule);
-                fit();
-                return {
-                    dispose: () => {
-                        observer.disconnect();
-                        window.removeEventListener('resize', schedule);
-                        cancelAnimationFrame(frame);
-                    }
-                };
             }
         };
     </script>
