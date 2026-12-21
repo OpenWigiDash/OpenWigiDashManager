@@ -93,21 +93,17 @@ tela de quem está no console. Pelo RDP, rode o serviço com `--OpenWigi:AllowRe
 
 ## Sem o aparelho (WigiDash virtual)
 
-Em **Ajustes > Aparelho ativo** o manager troca entre o WigiDash de verdade (USB) e um **WigiDash virtual**,
+Em **Conexões > Emuladores de WigiDash** o manager liga WigiDash virtuais (emuladores) ao lado da do USB,
 como o "Virtual WigiDash" do manager oficial. Serve para quem não tem o aparelho, para testar o instalador
 num Windows limpo (Windows Sandbox) e para desenvolver. O virtual se diz conectado e aceita os quadros, que
 aparecem na prévia do manager e no `OpenWigiAgent --preview`. O mouse na prévia passa pelo mesmo
 reconhecedor de gestos do aparelho real: clicar dá tap, segurar dá long-press e arrastar dá swipe.
 
-- A troca vale na hora, sem reiniciar o serviço. Se alguém está com a tela, só ele troca; sem dono, qualquer
-  usuário troca. É assim que quem entra pelo RDP ou pelo Windows Sandbox, sem o aparelho, liga o virtual.
-- Com o virtual ativo, sessão remota pode ficar com a tela (não há tela física para proteger), sem precisar de
-  `AllowRemoteSessions`. O console continua tendo a preferência.
-- A escolha é da máquina (o aparelho é um só) e fica em `%ProgramData%\OpenWigiDash\Service\device.txt`,
-  gravado pelo serviço: uma linha, `Usb` ou `Virtual`.
-- Sem escolha gravada vale `OpenWigi:Device` da configuração do serviço (padrão `Usb`). Para o serviço de dev,
-  `scripts\Deploy-DevService.ps1 -Virtual` grava isso; no console,
-  `dotnet run --project src\OpenWigi.Service -- --OpenWigi:Device=Virtual`.
+- O aparelho principal é sempre a WigiDash do USB. Para trocar o principal pelo virtual (desenvolvimento, Windows
+  Sandbox), use `OpenWigi:Device=Virtual` na configuração do serviço: `scripts\Deploy-DevService.ps1 -Virtual`
+  grava isso; no console, `dotnet run --project src\OpenWigi.Service -- --OpenWigi:Device=Virtual`.
+- Com o virtual como principal, sessão remota pode ficar com a tela (não há tela física para proteger), sem
+  precisar de `AllowRemoteSessions`. O console continua tendo a preferência.
 - O serviço continua procurando o WigiDash de verdade, e a lista mostra se ele está ligado.
 
 ## Testar com outro usuário sem instalar nada nele
@@ -122,7 +118,7 @@ do aparelho passar de um para o outro.
 
 O serviço cuida de mais de um dispositivo ao mesmo tempo (`DeviceFleet`):
 
-- **O principal**: o "Aparelho ativo" de sempre (a WigiDash no USB ou a virtual). O agente fala com ele sem
+- **O principal**: a WigiDash no USB (ou a virtual, com `OpenWigi:Device=Virtual`). O agente fala com ele sem
   envelope, como antes.
 - **Cada WigiDash a mais no USB**: `usb-1`, `usb-2`... Cada `DeviceHost` fica com um aparelho (`UsbClaims`) e volta
   para o mesmo depois de uma queda ou de um reset.

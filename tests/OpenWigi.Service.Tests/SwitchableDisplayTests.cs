@@ -9,26 +9,16 @@ using OpenWigi.Service.Device;
 
 namespace OpenWigi.Service.Tests;
 
-public sealed class SwitchableDisplayTests : IDisposable
+public sealed class SwitchableDisplayTests
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "owd-tests", Guid.NewGuid().ToString("N"));
     private readonly SessionBrokerTests.FakeDisplay _usb = new() { Status = DeviceStatus.Disconnected };
     private readonly SessionBrokerTests.FakeDisplay _virtual = new() { Status = new(true, Guid.NewGuid(), "virtual", DeviceKind.Virtual) };
 
-    private string ChoicePath => Path.Combine(_folder, "Service", "device.txt");
-
-    private SwitchableDisplay Create(DeviceKind fallback = DeviceKind.Usb) =>
-        new(_usb, _virtual, new DeviceChoiceStore(ChoicePath, fallback, NullLogger<DeviceChoiceStore>.Instance),
-            NullLogger<SwitchableDisplay>.Instance);
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_folder))
-            Directory.Delete(_folder, recursive: true);
-    }
+    private SwitchableDisplay Create(DeviceKind initial = DeviceKind.Usb) =>
+        new(_usb, _virtual, initial, NullLogger<SwitchableDisplay>.Instance);
 
     [Fact]
-    public void Sem_escolha_gravada_vale_a_configuracao()
+    public void Comeca_no_aparelho_da_configuracao()
     {
         Assert.Equal(DeviceKind.Usb, Create().Active);
         Assert.Equal(DeviceKind.Virtual, Create(DeviceKind.Virtual).Active);
@@ -47,7 +37,7 @@ public sealed class SwitchableDisplayTests : IDisposable
     }
 
     [Fact]
-    public void Troca_avisa_e_fica_gravada()
+    public void Troca_avisa_e_nao_fica_gravada()
     {
         var display = Create();
         var changes = new List<DeviceStatus>();
@@ -57,8 +47,7 @@ public sealed class SwitchableDisplayTests : IDisposable
         Assert.True(display.SelectDevice(DeviceKind.Virtual)); // já está: não avisa de novo
 
         Assert.Equal(DeviceKind.Virtual, Assert.Single(changes).Kind);
-        Assert.Equal("Virtual", File.ReadAllText(ChoicePath));
-        Assert.Equal(DeviceKind.Virtual, Create().Active); // a escolha gravada vale mais que a configuração
+        Assert.Equal(DeviceKind.Usb, Create().Active); // reiniciou: volta para o da configuração
     }
 
     [Fact]

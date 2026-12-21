@@ -4,7 +4,7 @@ namespace OpenWigi.Service.Device;
 
 /// <summary>
 /// Quantas WigiDash virtuais a mais o serviço mantém, além do aparelho principal (para testar vários dispositivos
-/// sem os aparelhos). É da máquina, como o <see cref="DeviceChoiceStore"/>.
+/// sem os aparelhos). É da máquina, não de um usuário.
 /// </summary>
 public sealed class ExtraVirtualStore(string path, ILogger<ExtraVirtualStore> logger)
 {

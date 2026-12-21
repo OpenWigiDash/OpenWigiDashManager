@@ -34,9 +34,8 @@ public sealed class ServiceOptions
     public TimeSpan ResetGrace { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// Aparelho ativo enquanto ninguém escolheu um no manager (a escolha de lá fica em
-    /// %ProgramData%\OpenWigiDash\Service\device.txt e vale mais). <see cref="DeviceKind.Virtual"/> é um
-    /// WigiDash de mentira: o manager desenha na prévia, onde o mouse vira toque.
+    /// O aparelho principal: o WigiDash do USB. <see cref="DeviceKind.Virtual"/> põe um WigiDash de mentira no lugar
+    /// (desenvolvimento); no uso normal, os emuladores se criam em Conexões, ao lado do USB.
     /// </summary>
     public DeviceKind Device { get; set; } = DeviceKind.Usb;
 

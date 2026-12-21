@@ -107,7 +107,7 @@ public sealed record IpcError(string Message) : IpcMessage;
 
 /// <summary>
 /// Mensagem de ou para um dispositivo além do principal, nos dois sentidos. Sem envelope, a mensagem é do dispositivo
-/// principal (o "Aparelho ativo", USB ou virtual), como antes de existirem vários. <paramref name="Device"/> é a
+/// principal (a WigiDash do USB, ou a virtual com OpenWigi:Device=Virtual), como antes de existirem vários. <paramref name="Device"/> é a
 /// <see cref="DeviceEntry.Key"/> da <see cref="DeviceList"/>. Envelope dentro de envelope não vale.
 /// </summary>
 public sealed record ForDevice(string Device, IpcMessage Message) : IpcMessage;

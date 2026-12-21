@@ -18,15 +18,6 @@
         <MudStack Spacing="4">
             <MudPaper Class="pa-4" Outlined="true">
                 <MudText Typo="Typo.overline" Color="Color.Secondary">Aparelho</MudText>
-                <MudSelect T="DeviceKind" Label="Aparelho ativo" Value="Agent.Device.Kind" ValueChanged="SelectDevice"
-                           Variant="Variant.Outlined" Dense="true" Disabled="@(Agent.Status is AgentStatus.NoService)" Class="mb-1">
-                    <MudSelectItem Value="DeviceKind.Usb">@UsbLabel</MudSelectItem>
-                    <MudSelectItem Value="DeviceKind.Virtual">Emulador de WigiDash</MudSelectItem>
-                </MudSelect>
-                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-4 d-block">
-                    O emulador é para quem não tem o aparelho: a tela aparece na prévia e o mouse nela vira toque.
-                    A escolha vale para todos os usuários deste PC. Com a tela em outra sessão, só quem está com ela troca.
-                </MudText>
                 <MudSwitch T="bool" Value="@(Agent.ShowSessionsOnServiceScreen ?? true)" ValueChanged="SetShowSessions" Color="Color.Primary"
                            Disabled="@(Agent.ShowSessionsOnServiceScreen is null)">
                     Mostrar as sessões abertas na tela de bloqueio do WigiDash
@@ -340,11 +331,6 @@
 
     private Task SetBrightness(int value) => Agent.SetBrightnessAsync(value);
 
-    private string UsbLabel => Agent.Device.UsbPresent || Agent.Device is { Kind: DeviceKind.Usb, Connected: true }
-        ? "WigiDash (USB)"
-        : "WigiDash (USB) — desconectado";
-
-    private Task SelectDevice(DeviceKind kind) => Agent.SelectDeviceAsync(kind);
 
     private Task SetShowSessions(bool show) => Agent.SetShowSessionsOnServiceScreenAsync(show);
 }

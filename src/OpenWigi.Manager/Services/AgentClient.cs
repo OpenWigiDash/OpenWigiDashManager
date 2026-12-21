@@ -259,7 +259,6 @@ public sealed class AgentClient : IAsyncDisposable
     /// Troca o aparelho ativo da máquina (USB ou virtual). O serviço aceita do dono da tela ou, sem dono, de
     /// qualquer um; se recusar, o <see cref="Device"/> não muda.
     /// </summary>
-    public Task SelectDeviceAsync(DeviceKind kind) => SendAsync(new SelectDevice(kind));
 
     /// <summary>
     /// Mostra ou não as sessões abertas na tela do serviço (PC bloqueado). Null até o serviço contar como está.

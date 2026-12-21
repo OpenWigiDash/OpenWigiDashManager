@@ -40,7 +40,7 @@
       </Directory>
     </StandardDirectory>
 
-    <!-- Dados do serviço (ex.: device.txt, o aparelho ativo escolhido no manager). Quem grava é o serviço,
+    <!-- Dados do serviço (ex.: virtual-devices.txt, os emuladores pedidos em Conexões). Quem grava é o serviço,
          que roda como LocalService e não teria permissão de criar isso sozinho em todo Windows. -->
     <StandardDirectory Id="CommonAppDataFolder">
       <Directory Id="DataFolder" Name="OpenWigiDash">

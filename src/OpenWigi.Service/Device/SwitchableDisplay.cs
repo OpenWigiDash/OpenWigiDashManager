@@ -6,27 +6,26 @@ using OpenWigi.Service.Agents;
 namespace OpenWigi.Service.Device;
 
 /// <summary>
-/// O aparelho que o broker usa: o WigiDash de verdade ou o virtual, conforme o "Aparelho ativo" do manager.
-/// A troca vale na hora: avisa um <see cref="StatusChanged"/>, e o broker pede ao dono que redesenhe tudo.
-/// O WigiDash de verdade continua sendo procurado, para a UI saber se ele está ligado.
+/// O aparelho principal do broker: o WigiDash do USB, ou o virtual quando o serviço sobe com
+/// <c>--OpenWigi:Device=Virtual</c> (desenvolvimento). O manager não troca mais (os emuladores ficam em Conexões);
+/// a troca pelo IPC continua valendo só enquanto o serviço roda, sem gravar. O WigiDash de verdade continua sendo
+/// procurado, para a UI saber se ele está ligado.
 /// </summary>
 public sealed class SwitchableDisplay : IDisplay
 {
     private readonly IDisplay _usb;
     private readonly IDisplay _virtual;
-    private readonly DeviceChoiceStore _store;
     private readonly ILogger<SwitchableDisplay> _logger;
     private readonly Lock _gate = new();
     private DeviceKind _active;
 
-    public SwitchableDisplay(IDisplay usb, IDisplay @virtual, DeviceChoiceStore store, ILogger<SwitchableDisplay> logger)
+    public SwitchableDisplay(IDisplay usb, IDisplay @virtual, DeviceKind initial, ILogger<SwitchableDisplay> logger)
     {
         _usb = usb;
         _virtual = @virtual;
-        _store = store;
         _logger = logger;
-        _active = store.Load();
-        _logger.LogInformation("Aparelho ativo: {Device}", _active);
+        _active = Enum.IsDefined(initial) ? initial : DeviceKind.Usb;
+        _logger.LogInformation("Aparelho principal: {Device}", _active);
 
         // Mesmo com o virtual ativo, ligar ou desligar o cabo muda o que a UI oferece.
         _usb.StatusChanged += _ => StatusChanged?.Invoke(Status);
@@ -69,8 +68,7 @@ public sealed class SwitchableDisplay : IDisplay
             _active = kind;
         }
 
-        _store.Save(kind);
-        _logger.LogInformation("Aparelho ativo trocado para {Device}", kind);
+        _logger.LogInformation("Aparelho principal trocado para {Device} (até reiniciar o serviço)", kind);
         StatusChanged?.Invoke(Status);
         return true;
     }
