@@ -135,7 +135,9 @@
                         var index = i;
                         var thumb = Dashboard.Layout.Pages[index];
                         var drop = DropState(index);
-                        <div @key="thumb.Id" class="owd-page-card @(index == _page ? "selected" : "") @drop" data-page-index="@index">
+                        @* O cartão todo abre a página (não só a miniatura); os botões e o campo de renomear não. *@
+                        <div @key="thumb.Id" class="owd-page-card @(index == _page ? "selected" : "") @drop" data-page-index="@index"
+                             @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
                             @if (drop is "drop-ok" or "drop-bad")
                             {
                                 <div class="owd-page-drop-label">@(drop == "drop-ok" ? "Soltar para mover" : "Não cabe")</div>
@@ -146,7 +148,7 @@
                             </button>
                             <div class="owd-thumb-box">
                                 <div class="owd-thumb-grid" style="@ThumbGridStyle() @PageStyle(thumb)" role="button" tabindex="0"
-                                     @onclick="() => SelectPage(index)" title="Mostrar @thumb.Name">
+                                     @onkeydown="e => PageCardKey(e, index)">
                                     @foreach (var w in thumb.Widgets)
                                     {
                                         <div @key="w.InstanceId" class="owd-thumb-widget"
@@ -163,10 +165,12 @@
                             <div class="owd-page-info">
                                 @if (_renamingPage == index)
                                 {
+                                    <div @onclick:stopPropagation="true">
                                     <MudTextField T="string" @bind-Value="_pageNameDraft" Immediate="true" AutoFocus="true" OnKeyDown="PageNameKey"
                                                   Error="@(_pageNameError is not null)" ErrorText="@_pageNameError"
                                                   Variant="Variant.Outlined" Margin="Margin.Dense" Class="owd-page-name-edit" />
-                                    <div class="owd-page-actions">
+                                    </div>
+                                    <div class="owd-page-actions" @onclick:stopPropagation="true">
                                         <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Primary" Size="Size.Small" OnClick="SaveRename" aria-label="Salvar nome" />
                                         <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="CancelRename" aria-label="Cancelar" />
                                     </div>
@@ -182,7 +186,7 @@
                                         }
                                     </div>
                                     <div class="owd-page-meta owd-muted">@(thumb.Widgets.Count == 1 ? "1 widget" : $"{thumb.Widgets.Count} widgets")</div>
-                                    <div class="owd-page-actions">
+                                    <div class="owd-page-actions" @onclick:stopPropagation="true">
                                         <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small"
                                                        OnClick="() => StartRename(index)" aria-label="@($"Renomear {thumb.Name}")" title="Renomear" />
                                         <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(index == 0)"
@@ -1366,6 +1370,10 @@
         }
         await InvokeAsync(StateHasChanged);
     }
+
+    // Enter ou espaço na miniatura (foco pelo teclado) abre a página, como o clique no cartão.
+    private Task PageCardKey(KeyboardEventArgs e, int index) =>
+        e.Key is "Enter" or " " ? SelectPage(index) : Task.CompletedTask;
 
     private async Task AddPage() =>
         await SelectPage(await Dashboard.AddPageAsync());

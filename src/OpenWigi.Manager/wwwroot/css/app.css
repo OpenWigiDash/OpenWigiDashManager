@@ -889,6 +889,7 @@ html, body {
     border: 1px solid var(--owd-wb-line);
     color: var(--mud-palette-text-primary);
     user-select: none;
+    cursor: pointer;
     transition: border-color 120ms ease;
 }
 
