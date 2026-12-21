@@ -96,10 +96,14 @@
         <MudSwitch T="bool" Value="Settings.ShowWidgetNames" ValueChanged="v => Settings.ShowWidgetNames = v"
                    Color="Color.Primary" Size="Size.Small" Class="owd-wb-switch" title="Mostrar o nome de cada widget por cima da prévia">Nomes</MudSwitch>
         @* Caber: o Canvas inteiro na área livre. 100%: um pixel do aparelho por pixel da tela do PC (rola). *@
-        <MudButtonGroup Size="Size.Small" Variant="Variant.Outlined" Class="owd-wb-zoom">
-            <MudButton Color="@(_actualSize ? Color.Default : Color.Primary)" OnClick="() => _actualSize = false"
+        @* OverrideStyles desligado: senão o grupo impõe a mesma cor e o mesmo contorno aos dois botões, e não dá para ver
+           qual está valendo. O escolhido fica preenchido. *@
+        <MudButtonGroup OverrideStyles="false" Class="owd-wb-zoom" role="radiogroup" aria-label="Zoom do Canvas">
+            <MudButton Size="Size.Small" Variant="@(_actualSize ? Variant.Outlined : Variant.Filled)" Color="@(_actualSize ? Color.Default : Color.Primary)"
+                       OnClick="() => _actualSize = false" role="radio" aria-checked="@(_actualSize ? "false" : "true")"
                        title="O Canvas inteiro na área livre">Caber</MudButton>
-            <MudButton Color="@(_actualSize ? Color.Primary : Color.Default)" OnClick="() => _actualSize = true"
+            <MudButton Size="Size.Small" Variant="@(_actualSize ? Variant.Filled : Variant.Outlined)" Color="@(_actualSize ? Color.Primary : Color.Default)"
+                       OnClick="() => _actualSize = true" role="radio" aria-checked="@(_actualSize ? "true" : "false")"
                        title="Um pixel do aparelho por pixel desta tela">100%</MudButton>
         </MudButtonGroup>
         <MudButton StartIcon="@Icons.Material.Filled.Widgets" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
