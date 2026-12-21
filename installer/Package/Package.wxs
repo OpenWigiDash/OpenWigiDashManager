@@ -13,7 +13,7 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
      xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
 
-  <Package Name="OpenWigiDash"
+  <Package Name="OpenWigiDash Manager"
            Manufacturer="Victor Perez"
            Version="$(Version)"
            UpgradeCode="36627c21-1299-4ca3-85fb-d45a6cc850b5"
@@ -23,7 +23,7 @@
 
     <!-- AllowSameVersionUpgrades: a beta 0.10.0-beta.1 e a 0.10.0 estável são as duas 0.10.0 no MSI; a estável (ou a
          beta.2) tem de instalar por cima. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Uma versão mais nova do OpenWigiDash já está instalada." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Uma versão mais nova do OpenWigiDash Manager já está instalada." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="AppIcon" SourceFile="$(BrandingDir)openwigidash.ico" />
@@ -48,7 +48,7 @@
       </Directory>
     </StandardDirectory>
 
-    <Feature Id="Main" Title="OpenWigiDash" AllowAbsent="no">
+    <Feature Id="Main" Title="OpenWigiDash Manager" AllowAbsent="no">
       <ComponentGroupRef Id="Service" />
       <Component Id="ServiceData" Directory="ServiceDataFolder" Guid="5f5c0f4e-8a0b-4d0e-9c43-2a1f6b7d9e21">
         <!-- SDDL em vez de nomes de conta, que mudam com o idioma do Windows: sistema e admins com controle
@@ -117,7 +117,7 @@
         <File Id="OpenWigiDashManagerExe" Source="$(PublishRoot)manager\OpenWigiDashManager.exe" KeyPath="yes">
           <Shortcut Id="ManagerShortcut"
                     Directory="ProgramMenuFolder"
-                    Name="OpenWigiDash"
+                    Name="OpenWigiDash Manager"
                     Description="Widgets e páginas do painel WigiDash"
                     WorkingDirectory="ManagerFolder"
                     Icon="AppIcon"

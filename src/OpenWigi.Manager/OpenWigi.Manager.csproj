@@ -8,6 +8,9 @@
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RootNamespace>OpenWigi.Manager</RootNamespace>
     <AssemblyName>OpenWigiDashManager</AssemblyName>
+    <!-- Descrição do arquivo (Gerenciador de Tarefas, "Abrir com") e nome do produto nas propriedades do .exe. -->
+    <AssemblyTitle>OpenWigiDash Manager</AssemblyTitle>
+    <Product>OpenWigiDash Manager</Product>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <!-- WPF e WinForms juntos geram ambiguidades nos usings implícitos; listamos os nossos. -->

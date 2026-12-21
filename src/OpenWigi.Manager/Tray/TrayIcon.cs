@@ -58,7 +58,7 @@ public sealed class TrayIcon : IDisposable
         _pendingItem.Font = new Font(menu.Font, FontStyle.Bold);
         menu.Items.Add(_pendingItem);
         menu.Items.Add(_pendingEnd);
-        menu.Items.Add("Abrir o OpenWigiDash", null, (_, _) => post(open));
+        menu.Items.Add("Abrir o OpenWigiDash Manager", null, (_, _) => post(open));
         menu.Items.Add("Prévia do aparelho", null, (_, _) => post(openPreview));
         menu.Items.Add("Conexões...", null, (_, _) => post(() => openRoute("/conexoes")));
         menu.Items.Add(_devicesEnd);
@@ -90,7 +90,7 @@ public sealed class TrayIcon : IDisposable
     public void ShowBalloon(string text)
     {
         _balloonClick = null;
-        _icon.ShowBalloonTip(5000, "OpenWigiDash", text, ToolTipIcon.Warning);
+        _icon.ShowBalloonTip(5000, "OpenWigiDash Manager", text, ToolTipIcon.Warning);
     }
 
     /// <summary>Aviso informativo; um clique nele roda <paramref name="onClick"/> (na thread da UI).</summary>
@@ -143,7 +143,7 @@ public sealed class TrayIcon : IDisposable
         var summary = items.Count == 0
             ? status != AgentStatus.NoService && _agent.Device.Reconnecting ? "reconectando ao aparelho" : Describe(status)
             : $"{items.Count} {(items.Count == 1 ? "tela" : "telas")}: {ok} ok" + (attention > 0 ? $", {attention} {(attention == 1 ? "precisa" : "precisam")} de atenção" : string.Empty);
-        var text = $"OpenWigiDash {AppVersion.Display} — {summary}" + (_pending > 0 ? $" · {_pendingText}" : "");
+        var text = $"OpenWigiDash Manager {AppVersion.Display} — {summary}" + (_pending > 0 ? $" · {_pendingText}" : "");
         _icon.Text = text.Length > 127 ? text[..127] : text;
 
         var light = TaskbarIsLight();

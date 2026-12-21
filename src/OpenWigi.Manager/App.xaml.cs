@@ -85,7 +85,7 @@ public partial class App : System.Windows.Application
                 $"O OpenWigiDash foi aberto com a conta \"{Environment.UserName}\", mas esta sessão do Windows é de \"{owner}\".\n\n" +
                 "Ele não precisa de administrador. Abra de novo normalmente (sem \"Executar como administrador\"), " +
                 "para ele usar as configurações e a tela desta conta.",
-                "OpenWigiDash", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "OpenWigiDash Manager", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown();
             return;
         }
@@ -143,7 +143,7 @@ public partial class App : System.Windows.Application
         if (e.Args.Contains("--preview"))
             ShowPreviewWindow();
         if (dashboard.LayoutProblem is { } problem)
-            _ = Dispatcher.BeginInvoke(new Action(() => MessageBox.Show(problem, "OpenWigiDash",
+            _ = Dispatcher.BeginInvoke(new Action(() => MessageBox.Show(problem, "OpenWigiDash Manager",
                 MessageBoxButton.OK, MessageBoxImage.Warning)));
     }
 
@@ -212,7 +212,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton<ManagerSettings>();
         services.AddSingleton<AgentClient>();
         services.AddSingleton<AppUpdates>();
-        services.AddSingleton(_ => new WindowsToasts(ToastAppId, "OpenWigiDash", LoadResource("OpenWigi.Manager.Web.openwigidash-256.png"),
+        services.AddSingleton(_ => new WindowsToasts(ToastAppId, "OpenWigiDash Manager", LoadResource("OpenWigi.Manager.Web.openwigidash-256.png"),
             a => Dispatcher.BeginInvoke(a)));
         var index = Array.IndexOf(args, "--plugins");
         var plugins = index >= 0 && index + 1 < args.Length

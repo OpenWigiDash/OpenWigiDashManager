@@ -6,7 +6,7 @@
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
-  <Bundle Name="OpenWigiDash"
+  <Bundle Name="OpenWigiDash Manager"
           Manufacturer="Victor Perez"
           Version="$(Version)"
           UpgradeCode="743de56b-2795-4f3c-a099-52059d01f3bc"

@@ -24,7 +24,7 @@ internal static partial class Program
         var manager = Argument(args, "--manager");
         if (setup is null || !File.Exists(setup))
         {
-            Show("OpenWigiDash.Updater é aberto pelo OpenWigiDash Manager, em Ajustes, para instalar uma versão nova.", Warning);
+            Show("OpenWigiDash.Updater é aberto pelo OpenWigiDash Manager, em Configurações, para instalar uma versão nova.", Warning);
             return 2;
         }
 
@@ -84,7 +84,7 @@ internal static partial class Program
     private const uint Warning = 0x30;
     private const uint Info = 0x40;
 
-    private static void Show(string text, uint icon) => MessageBox(0, text, "OpenWigiDash", icon);
+    private static void Show(string text, uint icon) => MessageBox(0, text, "OpenWigiDash Manager", icon);
 
     [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int MessageBox(nint owner, string text, string caption, uint type);

@@ -62,7 +62,7 @@ internal sealed class UpdateNotices
         var text = total == 1
             ? app == 1 ? "Versão nova do OpenWigiDash" : plugins == 1 ? "1 plugin com atualização" : "1 plugin novo na Loja"
             : $"{total} novidades para atualizar";
-        _tray.SetPending(total, text, () => _open(app == 1 ? "/ajustes" : "/loja"));
+        _tray.SetPending(total, text, () => _open(app == 1 ? "/configuracoes" : "/loja"));
     }
 
     private void OnAppFound(AppRelease release)
@@ -71,10 +71,10 @@ internal sealed class UpdateNotices
         var shown = _toasts.Show(AppTag, $"OpenWigiDash {release.Version} disponível",
             [$"Você tem a {AppVersion.Display}. A atualização leva cerca de um minuto e o painel volta sozinho."], _logo,
             [new ToastButton("Atualizar agora", InstallApp, Primary: true), new ToastButton("Ver novidades", _app.OpenReleasePage)],
-            () => _open("/ajustes"));
+            () => _open("/configuracoes"));
         if (!shown)
-            _tray.ShowNotice($"OpenWigiDash {release.Version} disponível", "Clique para ver as novidades em Ajustes.",
-                () => _open("/ajustes"));
+            _tray.ShowNotice($"OpenWigiDash {release.Version} disponível", "Clique para ver as novidades em Configurações.",
+                () => _open("/configuracoes"));
     }
 
     private void OnAppChanged()
@@ -84,19 +84,19 @@ internal sealed class UpdateNotices
             _toasts.UpdateProgress(AppTag, progress, $"{progress:P0}");
     }
 
-    // O "Atualizar agora" do toast: o mesmo caminho do botão de Ajustes (baixa, confere, o updater instala e reabre).
+    // O "Atualizar agora" do toast: o mesmo caminho do botão de Configurações (baixa, confere, o updater instala e reabre).
     private void InstallApp()
     {
         if (_installing)
             return;
         if (_app.Available is not { } release || !_app.CanInstall)
         {
-            _open("/ajustes");
+            _open("/configuracoes");
             return;
         }
         _installing = true;
         _toasts.ShowProgress(AppTag, $"Baixando o OpenWigiDash {release.Version}", "Conferindo e instalando em seguida.", _logo,
-            () => _open("/ajustes"));
+            () => _open("/configuracoes"));
         _ = InstallAppAsync();
     }
 
@@ -109,8 +109,8 @@ internal sealed class UpdateNotices
         catch (Exception ex)
         {
             _toasts.Show(AppTag, "Não deu para atualizar o OpenWigiDash", [ex.Message], _logo,
-                [new ToastButton("Tentar de novo", InstallApp, Primary: true), new ToastButton("Abrir Ajustes", () => _open("/ajustes"))],
-                () => _open("/ajustes"));
+                [new ToastButton("Tentar de novo", InstallApp, Primary: true), new ToastButton("Abrir Configurações", () => _open("/configuracoes"))],
+                () => _open("/configuracoes"));
         }
         finally
         {
