@@ -1132,10 +1132,18 @@ html:has(.owd-main-editor) body {
     border-radius: 0 !important;
 }
 
+/* Geral (o que todo widget tem) e Configurações (o do plugin) são blocos diferentes: um respiro entre eles e o
+   cabeçalho de cada seção numa faixa levemente destacada, para o fim de um não colar no começo do outro. */
+.owd-side-sections .mud-expand-panel + .mud-expand-panel {
+    margin-top: 20px !important;
+}
+
 .owd-side-sections .mud-expand-panel-header {
     padding: 8px 12px;
     min-height: 40px;
     font-weight: 600;
+    background: color-mix(in srgb, var(--mud-palette-text-primary) 5%, transparent);
+    border-bottom: 1px solid var(--owd-wb-line);
 }
 
 .owd-side-sections .mud-expand-panel-content {
