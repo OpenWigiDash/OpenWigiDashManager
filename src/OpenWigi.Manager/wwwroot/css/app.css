@@ -1239,8 +1239,29 @@ html:has(.owd-main-editor) body {
    continuar à vista. Só Páginas é gaveta. */
 .owd-wb.compact .owd-wb-props {
     position: static;
-    width: min(380px, 40%);
+    width: var(--owd-props-w, min(380px, 40%));
+    max-width: 60%;
     box-shadow: none;
+}
+
+/* A largura que a pessoa puxar também vale no tablet. */
+.owd-wb.compact .owd-wb-pages {
+    width: var(--owd-pages-w, min(340px, 85%));
+    max-width: 85%;
+}
+
+/* No toque a borda de puxar é mais larga (16 px), para o dedo acertar. */
+.owd-wb.compact .owd-wb-resizer {
+    width: 16px;
+    margin: 0 -8px;
+}
+
+.owd-wb.compact .owd-wb-resizer-drawer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -8px;
+    margin: 0;
 }
 
 .owd-wb-scrim {
