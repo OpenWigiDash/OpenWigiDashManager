@@ -633,6 +633,12 @@ html:has(.owd-main-editor) body {
     padding: 0 !important;
 }
 
+/* Respiro entre o menu de navegação e a bancada, como nas outras telas: o fundo cinza aparece entre os dois, senão
+   no tema claro o painel Páginas (branco) emenda no menu (também branco) e não se vê onde um acaba. */
+.mud-main-content.owd-main-editor .owd-workbench-host {
+    padding-left: 24px !important;
+}
+
 .owd-wb {
     --owd-pages-d: 232px;
     --owd-props-d: 340px;
@@ -755,6 +761,7 @@ html:has(.owd-main-editor) body {
 
 .owd-wb-pages {
     width: var(--owd-pages-w, var(--owd-pages-d));
+    border-left: 1px solid var(--owd-wb-line);
     border-right: 1px solid var(--owd-wb-line);
 }
 
@@ -818,6 +825,7 @@ html:has(.owd-main-editor) body {
 }
 
 .owd-wb-rail-pages {
+    border-left: 1px solid var(--owd-wb-line);
     border-right: 1px solid var(--owd-wb-line);
 }
 
