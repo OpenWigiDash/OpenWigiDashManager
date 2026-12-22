@@ -211,6 +211,11 @@
                         <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /> Nova página
                     </button>
                 </div>
+                @if (_compact)
+                {
+                    @* No tablet Páginas é gaveta por cima do Canvas: a borda de puxar fica presa à própria gaveta. *@
+                    <div class="owd-wb-resizer owd-wb-resizer-drawer" data-resize="pages" title="Arraste para mudar a largura (duplo clique volta ao padrão)"></div>
+                }
             </aside>
             @if (!_compact)
             {
@@ -371,10 +376,8 @@
 
         @if (PropsVisible)
         {
-            @if (!_compact)
-            {
-                <div class="owd-wb-resizer" data-resize="props" title="Arraste para mudar a largura (duplo clique volta ao padrão)"></div>
-            }
+            @* Também no tablet: lá Propriedades fica ao lado do Canvas, e a borda é mais larga para o dedo. *@
+            <div class="owd-wb-resizer" data-resize="props" title="Arraste para mudar a largura (duplo clique volta ao padrão)"></div>
             @* Propriedades: do widget selecionado ou, sem widget, da página. O miolo rola; o cabeçalho e o rodapé ficam. *@
             <aside class="owd-wb-panel owd-wb-props" data-panel="props">
                 <div class="owd-wb-panel-head">
